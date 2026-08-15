@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>N-Body Problem — 2D Simulation</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1 class="brand">N&#8209;Body <span>Simulation</span></h1>
+    <div class="topbar-actions">
+      <button id="addBodyBtn" type="button" class="btn btn-secondary">+ Add Body</button>
+      <button id="resetBtn" type="button" class="btn btn-danger">Stop &amp; Reset</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="Simulation controls">
+      <div class="sidebar-scroll">
+        <section class="panel">
+          <h2 class="panel-title">Physics</h2>
+
+          <div class="control">
+            <label for="gravity">Gravity (G)
+              <output id="gravityOut">1.00</output>
+            </label>
+            <input type="range" id="gravity" min="0" max="10" step="0.05" value="1" />
+          </div>
+
+          <div class="control">
+            <label for="speed">Simulation speed
+              <output id="speedOut">0.20</output>
+            </label>
+            <input type="range" id="speed" min="0" max="1.5" step="0.01" value="0.2" />
+          </div>
+
+          <div class="control">
+            <label for="softening">Softening (px)
+              <output id="softeningOut">5</output>
+            </label>
+            <input type="range" id="softening" min="0" max="50" step="1" value="5" />
+          </div>
+
+          <label class="checkbox">
+            <input type="checkbox" id="merge" checked />
+            <span>Merge bodies on collision</span>
+          </label>
+        </section>
+
+        <section class="panel">
+          <h2 class="panel-title">Initial conditions</h2>
+
+          <div class="control">
+            <label for="spread">Spread radius (px)
+              <output id="spreadOut">320</output>
+            </label>
+            <input type="range" id="spread" min="60" max="900" step="10" value="320" />
+          </div>
+
+          <div class="control">
+            <label for="orbitSpeed">Orbital velocity factor
+              <output id="orbitSpeedOut">1.00</output>
+            </label>
+            <input type="range" id="orbitSpeed" min="0.3" max="1.6" step="0.01" value="1" />
+          </div>
+
+          <label class="checkbox">
+            <input type="checkbox" id="useStar" checked />
+            <span>Central star</span>
+          </label>
+
+          <div class="control" id="starMassControl">
+            <label for="starMass">Star mass
+              <output id="starMassOut">5000</output>
+            </label>
+            <input type="range" id="starMass" min="500" max="20000" step="100" value="5000" />
+          </div>
+
+          <p class="hint">Changing initial conditions takes effect on the next reset.</p>
+        </section>
+
+        <section class="panel">
+          <h2 class="panel-title">View</h2>
+
+          <div class="control">
+            <label for="zoom">Zoom
+              <output id="zoomOut">1.00&times;</output>
+            </label>
+            <input type="range" id="zoom" min="0.15" max="3" step="0.01" value="1" />
+          </div>
+
+          <div class="control">
+            <label for="trail">Trail length
+              <output id="trailOut">0.95</output>
+            </label>
+            <input type="range" id="trail" min="0" max="0.99" step="0.01" value="0.95" />
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Bodies <span id="bodyCount" class="badge">0</span></h2>
+            <button id="clearBodiesBtn" type="button" class="btn btn-ghost btn-sm">Clear</button>
+          </div>
+          <div class="list-head">
+            <span>Body</span>
+            <span>Size</span>
+            <span>Mass</span>
+            <span aria-hidden="true"></span>
+          </div>
+          <div id="bodyList" class="body-list"></div>
+        </section>
+      </div>
+
+      <footer class="sidebar-footer">
+        <dl class="stats">
+          <div><dt>Active</dt><dd id="statBodies">0</dd></div>
+          <div><dt>Time</dt><dd id="statTime">0.0</dd></div>
+          <div><dt>FPS</dt><dd id="statFps">0</dd></div>
+          <div><dt>Energy</dt><dd id="statEnergy">0</dd></div>
+        </dl>
+        <button id="startBtn" type="button" class="btn btn-primary btn-block">Start Simulation</button>
+      </footer>
+    </aside>
+
+    <main class="stage">
+      <canvas id="canvas"></canvas>
+      <div id="overlay" class="overlay">Press <strong>Start Simulation</strong> to begin</div>
+      <div id="glError" class="gl-error" hidden>
+        WebGL is not available in this browser, so the simulation cannot render.
+      </div>
+      <p class="stage-hint">Scroll on the canvas to zoom</p>
+    </main>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>

@@ -3,28 +3,48 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>N-Body Problem — 2D Simulation</title>
+  <title>N-Body Problem — 2D Gravity Simulator</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <aside id="sidebar">
     <div class="sidebar-top">
-      <h1>N-Body Simulation</h1>
-      <button id="stopResetBtn" class="btn btn-stop" type="button">Stop &amp; Reset</button>
+      <h1>N-Body Simulator</h1>
+      <p class="subtitle">Newtonian gravity &middot; rendered with WebGL</p>
+      <button id="btn-reset" type="button" class="btn btn-danger"
+              title="Stop the simulation and scatter the bodies again">&#9632; Stop &amp; Reset</button>
     </div>
 
-    <div class="sidebar-middle">
-      <button id="addBodyBtn" class="btn btn-add" type="button">+ Add Body</button>
-      <p class="hint">
-        Every body starts at the origin (centre of the screen) and is launched
-        with a random velocity, then moves under the mutual gravity of all the
-        others. Set each body's size and mass below, then press Start.
-      </p>
-      <div id="bodyList"></div>
+    <div class="sidebar-scroll">
+      <section class="panel">
+        <h2>Simulation</h2>
+        <div class="control">
+          <div class="control-label"><span>Gravity strength</span><span id="gravity-value">1.00&times;</span></div>
+          <input type="range" id="gravity" min="0" max="100" value="50">
+        </div>
+        <div class="control">
+          <div class="control-label"><span>Time speed</span><span id="speed-value">1.0&times;</span></div>
+          <input type="range" id="speed" min="0.1" max="3" step="0.1" value="1">
+        </div>
+        <label class="checkbox">
+          <input type="checkbox" id="trails" checked>
+          Draw orbit trails
+        </label>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Bodies</h2>
+          <button id="btn-add" type="button" class="btn btn-neutral">+ Add Body</button>
+        </div>
+        <div id="body-list"></div>
+        <p class="hint">Tip: give one body a much larger mass (e.g. 500) and the rest will orbit it like a sun.</p>
+      </section>
     </div>
 
     <div class="sidebar-bottom">
-      <button id="startBtn" class="btn btn-start" type="button">Start Simulation</button>
+      <div id="status">Ready</div>
+      <button id="btn-start" type="button" class="btn btn-primary">&#9654; Start Simulation</button>
     </div>
   </aside>
 
@@ -32,6 +52,6 @@
     <canvas id="glcanvas"></canvas>
   </main>
 
-  <script src="script.js"></script>
+  <script src="script.js" defer></script>
 </body>
 </html>

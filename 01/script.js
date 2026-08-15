@@ -1,354 +1,474 @@
+/* =========================================================================
+   2D N-Body Problem simulator
+   - Pairwise Newtonian gravity (softened), velocity-Verlet integration
+   - Bodies scattered on a random disc and given near-circular orbital
+     velocities around the system barycenter, so they revolve like planets
+   - Rendering: the browser's native WebGL, nothing else
+   ========================================================================= */
+(() => {
 'use strict';
 
-/* ================= DOM ================= */
-const canvas       = document.getElementById('glcanvas');
-const bodyListEl   = document.getElementById('bodyList');
-const addBodyBtn   = document.getElementById('addBodyBtn');
-const startBtn     = document.getElementById('startBtn');
-const stopResetBtn = document.getElementById('stopResetBtn');
+/* ---------------- tunables ---------------- */
+const G_DEFAULT     = 100000;   // gravitational constant at slider midpoint
+const PHYS_STEP     = 1 / 240;  // target physics substep, seconds
+const MAX_SUBSTEPS  = 24;       // per animation frame
+const TRAIL_FADE    = 0.08;     // per-frame fade alpha for orbit trails
+const DEFAULT_COUNT = 6;
+const DEFAULT_SIZE  = 10;
+const DEFAULT_MASS  = 10;
+const SIZE_MIN = 2,   SIZE_MAX = 60;
+const MASS_MIN = 0.1, MASS_MAX = 100000;
 
-/* ============ physics tuning ============ */
-const G            = 30000;   // gravitational constant (px^3 / (mass * s^2))
-const SOFTENING    = 120;     // Plummer softening length (px): keeps the r -> 0 force finite
-const EPS2         = SOFTENING * SOFTENING;
-const ENERGY_RATIO = 0.45;    // launch kinetic energy as a fraction of |potential energy|
-const PHYS_DT      = 1 / 240; // fixed integrator step (s)
-const MAX_STEPS    = 12;      // integrator steps allowed per animation frame
+/* ---------------- state ---------------- */
+const bodies  = [];   // {id, x, y, vx, vy, ax, ay, radius, mass, color, row}
+let running   = false;
+let G         = G_DEFAULT;
+let timeScale = 1;
+let trails    = true;
+let bodySeq   = 0;
+const hueBase = Math.random() * 360;
 
-/* ============ state ============ */
-let rows    = []; // sidebar configuration rows: { el, sizeInput, massInput, color }
-let bodies  = []; // live simulation bodies
-let running = false;
-
-/* ================= colors ================= */
-let hue = Math.random() * 360;
+/* ---------------- small helpers ---------------- */
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const fmt   = v => String(Math.round(v * 100) / 100);
 
 function hslToRgb(h, s, l) {
   const f = n => {
-    const k = (n + h * 12) % 12;
+    const k = (n + h / 30) % 12;
     const a = s * Math.min(l, 1 - l);
     return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
   };
   return [f(0), f(8), f(4)];
 }
 
-function makeColor() {
-  hue = (hue + 137.508) % 360; // golden-angle steps keep successive colors distinct
-  const [r, g, b] = hslToRgb(hue / 360, 0.75, 0.62);
-  return { r, g, b, css: 'hsl(' + hue.toFixed(1) + ', 75%, 62%)' };
+/* Random but well-separated hues: random start, golden-angle stride. */
+function nextColor() {
+  const h = (hueBase + bodySeq * 137.508) % 360;
+  const s = 0.68 + Math.random() * 0.27;
+  const l = 0.55 + Math.random() * 0.13;
+  return hslToRgb(h, s, l);
 }
 
-/* ================= sidebar rows ================= */
-function numberInput(value, min, max, title) {
-  const inp = document.createElement('input');
-  inp.type = 'number';
-  inp.value = value;
-  inp.min = min;
-  inp.max = max;
-  inp.step = 'any';
-  inp.title = title;
-  return inp;
+function cssColor([r, g, b]) {
+  return `rgb(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)})`;
 }
 
-function wrapLabel(text, input) {
-  const label = document.createElement('label');
-  const span = document.createElement('span');
-  span.textContent = text;
-  label.append(span, input);
-  return label;
+/* ---------------- DOM ---------------- */
+const $ = id => document.getElementById(id);
+const stage    = $('stage');
+const canvas   = $('glcanvas');
+const bodyList = $('body-list');
+const statusEl = $('status');
+const startBtn = $('btn-start');
+const resetBtn = $('btn-reset');
+const addBtn   = $('btn-add');
+
+/* ---------------- WebGL setup ---------------- */
+const gl = canvas.getContext('webgl', {
+  alpha: false,
+  antialias: true,
+  preserveDrawingBuffer: true,   // needed for the trail-fade technique
+});
+if (!gl) {
+  stage.innerHTML = '<div class="gl-error">WebGL is not available in this browser.</div>';
+  return;
 }
 
-function addRow() {
-  const color = makeColor();
-
-  const rowEl = document.createElement('div');
-  rowEl.className = 'body-row';
-
-  const dot = document.createElement('span');
-  dot.className = 'color-dot';
-  dot.style.background = color.css;
-
-  const sizeInput = numberInput(10, 1, 300, 'Radius of the body in pixels');
-  const massInput = numberInput(10, 0.1, 100000, 'Mass of the body (gravitational strength)');
-
-  const removeBtn = document.createElement('button');
-  removeBtn.className = 'remove-btn';
-  removeBtn.type = 'button';
-  removeBtn.title = 'Remove this body';
-  removeBtn.textContent = '✕';
-
-  const row = { el: rowEl, sizeInput, massInput, color };
-  removeBtn.addEventListener('click', () => {
-    rows = rows.filter(r => r !== row);
-    rowEl.remove();
-  });
-
-  rowEl.append(dot, wrapLabel('Size', sizeInput), wrapLabel('Mass', massInput), removeBtn);
-  bodyListEl.appendChild(rowEl);
-  rows.push(row);
-}
-
-function readNum(input, fallback, min, max) {
-  const v = parseFloat(input.value);
-  if (!isFinite(v)) return fallback;
-  return Math.min(max, Math.max(min, v));
-}
-
-/* ================= simulation setup ================= */
-function buildBodies(launch) {
-  bodies = rows.map(row => ({
-    x: 0, y: 0, vx: 0, vy: 0, ax: 0, ay: 0, oax: 0, oay: 0,
-    mass:   readNum(row.massInput, 10, 0.1, 100000),
-    radius: readNum(row.sizeInput, 10, 1, 300),
-    color:  row.color
-  }));
-  if (launch && bodies.length > 1) assignLaunchVelocities();
-  computeAccels();
-}
-
-/*
- * All bodies sit exactly at the origin, so with Plummer softening the
- * potential energy of every pair is -G*mi*mj/SOFTENING. Each body gets a
- * random launch direction; total momentum is then zeroed so the cluster
- * stays centred, and speeds are rescaled so the kinetic energy is a fixed
- * fraction of |PE| — the system is gravitationally bound and swirls into
- * orbits instead of dispersing.
- */
-function assignLaunchVelocities() {
-  let pe = 0;
-  for (let i = 0; i < bodies.length; i++)
-    for (let j = i + 1; j < bodies.length; j++)
-      pe += G * bodies[i].mass * bodies[j].mass / SOFTENING;
-
-  for (const b of bodies) {
-    const ang = Math.random() * Math.PI * 2;
-    const speed = 0.5 + Math.random();
-    b.vx = Math.cos(ang) * speed;
-    b.vy = Math.sin(ang) * speed;
-  }
-
-  let M = 0, px = 0, py = 0;
-  for (const b of bodies) { M += b.mass; px += b.mass * b.vx; py += b.mass * b.vy; }
-  for (const b of bodies) { b.vx -= px / M; b.vy -= py / M; }
-
-  let ke = 0;
-  for (const b of bodies) ke += 0.5 * b.mass * (b.vx * b.vx + b.vy * b.vy);
-  if (ke < 1e-12) return;
-  const s = Math.sqrt(ENERGY_RATIO * pe / ke);
-  for (const b of bodies) { b.vx *= s; b.vy *= s; }
-}
-
-/* ================= physics ================= */
-function computeAccels() {
-  const n = bodies.length;
-  for (let i = 0; i < n; i++) { bodies[i].ax = 0; bodies[i].ay = 0; }
-  for (let i = 0; i < n; i++) {
-    const bi = bodies[i];
-    for (let j = i + 1; j < n; j++) {
-      const bj = bodies[j];
-      const dx = bj.x - bi.x;
-      const dy = bj.y - bi.y;
-      const d2 = dx * dx + dy * dy + EPS2;
-      const f = G / (d2 * Math.sqrt(d2));
-      bi.ax += f * bj.mass * dx;
-      bi.ay += f * bj.mass * dy;
-      bj.ax -= f * bi.mass * dx;
-      bj.ay -= f * bi.mass * dy;
-    }
-  }
-}
-
-/* velocity Verlet: symplectic, stable for orbital motion */
-function stepPhysics(h) {
-  for (const b of bodies) {
-    b.x += b.vx * h + 0.5 * b.ax * h * h;
-    b.y += b.vy * h + 0.5 * b.ay * h * h;
-    b.oax = b.ax;
-    b.oay = b.ay;
-  }
-  computeAccels();
-  for (const b of bodies) {
-    b.vx += 0.5 * (b.oax + b.ax) * h;
-    b.vy += 0.5 * (b.oay + b.ay) * h;
-  }
-}
-
-/* ================= WebGL renderer ================= */
-const gl = canvas.getContext('webgl', { antialias: true, alpha: false })
-        || canvas.getContext('experimental-webgl', { antialias: true, alpha: false });
-
-const VERT_SRC = `
-attribute vec2 a_center;
-attribute vec2 a_corner;
-attribute float a_radius;
-attribute vec3 a_color;
-uniform vec2 u_resolution;
-varying vec2 v_corner;
-varying vec3 v_color;
-varying float v_radius;
+const BODY_VS = `
+attribute vec2 aCenter;
+attribute vec2 aCorner;
+attribute float aRadius;
+attribute vec3 aColor;
+uniform vec2 uScale;
+varying vec2 vOff;
+varying vec3 vColor;
 void main() {
-  vec2 p = a_center + a_corner * a_radius;
-  gl_Position = vec4(p / (0.5 * u_resolution), 0.0, 1.0);
-  v_corner = a_corner;
-  v_color = a_color;
-  v_radius = a_radius;
+  vOff = aCorner;
+  vColor = aColor;
+  vec2 p = aCenter + aCorner * aRadius;
+  gl_Position = vec4(p.x * uScale.x, -p.y * uScale.y, 0.0, 1.0);
 }`;
 
-const FRAG_SRC = `
+/* Shade each quad as a lit sphere: fake normal from the circle profile. */
+const BODY_FS = `
 precision mediump float;
-varying vec2 v_corner;
-varying vec3 v_color;
-varying float v_radius;
+varying vec2 vOff;
+varying vec3 vColor;
 void main() {
-  float d = length(v_corner);
-  float edge = 1.5 / max(v_radius, 1.0);
-  float alpha = 1.0 - smoothstep(1.0 - edge, 1.0, d);
+  float d = length(vOff);
+  float alpha = 1.0 - smoothstep(0.85, 1.0, d);
   if (alpha <= 0.001) discard;
   float z = sqrt(max(1.0 - d * d, 0.0));
-  vec3 normal = vec3(v_corner, z);
-  vec3 lightDir = normalize(vec3(-0.5, 0.6, 0.8));
-  float diffuse = 0.3 + 0.7 * max(dot(normal, lightDir), 0.0);
-  float spec = pow(max(dot(normal, normalize(lightDir + vec3(0.0, 0.0, 1.0))), 0.0), 32.0) * 0.6;
-  gl_FragColor = vec4(v_color * diffuse + vec3(spec), alpha);
+  vec3 n = vec3(vOff, z);
+  vec3 l = normalize(vec3(-0.45, -0.55, 0.72));
+  float diff = max(dot(n, l), 0.0);
+  float spec = pow(max(dot(reflect(-l, n), vec3(0.0, 0.0, 1.0)), 0.0), 24.0);
+  vec3 col = vColor * (0.30 + 0.75 * diff) + vec3(0.35) * spec;
+  gl_FragColor = vec4(col, alpha);
 }`;
 
-let uResolution = null;
-let vertData = new Float32Array(0);
-const CORNERS = [-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1];
+const FLAT_VS = `
+attribute vec2 aPos;
+void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
+
+const FLAT_FS = `
+precision mediump float;
+uniform vec4 uColor;
+void main() { gl_FragColor = uColor; }`;
 
 function compileShader(type, src) {
   const sh = gl.createShader(type);
   gl.shaderSource(sh, src);
   gl.compileShader(sh);
   if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(sh);
-    gl.deleteShader(sh);
-    throw new Error('Shader compile failed: ' + log);
+    throw new Error('Shader compile failed: ' + gl.getShaderInfoLog(sh));
   }
   return sh;
 }
 
-function setupGL() {
-  const program = gl.createProgram();
-  gl.attachShader(program, compileShader(gl.VERTEX_SHADER, VERT_SRC));
-  gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, FRAG_SRC));
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    throw new Error('Program link failed: ' + gl.getProgramInfoLog(program));
+function createProgram(vsSrc, fsSrc, attribs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vsSrc));
+  gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+  attribs.forEach((name, i) => gl.bindAttribLocation(p, i, name));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    throw new Error('Program link failed: ' + gl.getProgramInfoLog(p));
   }
-  gl.useProgram(program);
+  return p;
+}
 
-  uResolution = gl.getUniformLocation(program, 'u_resolution');
+const bodyProg = createProgram(BODY_VS, BODY_FS, ['aCenter', 'aCorner', 'aRadius', 'aColor']);
+const flatProg = createProgram(FLAT_VS, FLAT_FS, ['aPos']);
+const uScale   = gl.getUniformLocation(bodyProg, 'uScale');
+const uColor   = gl.getUniformLocation(flatProg, 'uColor');
 
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  const STRIDE = 8 * 4; // 8 floats per vertex
-  const attribs = [
-    ['a_center', 2, 0],
-    ['a_corner', 2, 8],
-    ['a_radius', 1, 16],
-    ['a_color',  3, 20]
-  ];
-  for (const [name, size, offset] of attribs) {
-    const loc = gl.getAttribLocation(program, name);
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, STRIDE, offset);
-  }
+const bodyBuf = gl.createBuffer();
+const quadBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
 
-  gl.enable(gl.BLEND);
-  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+gl.enable(gl.BLEND);
+gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+/* ---------------- rendering ---------------- */
+const FLOATS_PER_VERT = 8; // cx, cy, ox, oy, radius, r, g, b
+const CORNERS = [-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1];
+let vertData = new Float32Array(256 * 6 * FLOATS_PER_VERT);
+
+function clearCanvas() {
   gl.clearColor(0, 0, 0, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
 }
 
 function resizeCanvas() {
-  const dpr = window.devicePixelRatio || 1;
-  const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
-  const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
-  if (canvas.width !== w || canvas.height !== h) {
-    canvas.width = w;
-    canvas.height = h;
-    gl.viewport(0, 0, w, h);
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = Math.max(1, Math.round(canvas.clientWidth * dpr));
+  const H = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  if (canvas.width !== W || canvas.height !== H) {
+    canvas.width = W;
+    canvas.height = H;
+    gl.viewport(0, 0, W, H);
+    clearCanvas();
   }
 }
 
-function render() {
-  if (!gl) return;
-  resizeCanvas();
-  gl.clear(gl.COLOR_BUFFER_BIT);
+/* Instead of clearing, blend a translucent black quad over the last frame:
+   old pixels decay toward black and moving bodies leave fading trails. */
+function drawFade(alpha) {
+  gl.useProgram(flatProg);
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform4f(uColor, 0, 0, 0, alpha);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.disableVertexAttribArray(0);
+}
 
+function drawBodies() {
   const n = bodies.length;
-  if (n === 0) return;
-
-  const dpr = window.devicePixelRatio || 1;
-  const needed = n * 6 * 8;
-  if (vertData.length !== needed) vertData = new Float32Array(needed);
+  if (!n) return;
+  const need = n * 6 * FLOATS_PER_VERT;
+  if (vertData.length < need) vertData = new Float32Array(need * 2);
 
   let k = 0;
   for (const b of bodies) {
-    const cx = b.x * dpr, cy = b.y * dpr, r = b.radius * dpr;
-    const c = b.color;
-    for (let v = 0; v < 6; v++) {
-      vertData[k++] = cx;
-      vertData[k++] = cy;
-      vertData[k++] = CORNERS[v * 2];
-      vertData[k++] = CORNERS[v * 2 + 1];
-      vertData[k++] = r;
-      vertData[k++] = c.r;
-      vertData[k++] = c.g;
-      vertData[k++] = c.b;
+    const col = b.color;
+    for (let c = 0; c < 6; c++) {
+      vertData[k++] = b.x;
+      vertData[k++] = b.y;
+      vertData[k++] = CORNERS[c * 2];
+      vertData[k++] = CORNERS[c * 2 + 1];
+      vertData[k++] = b.radius;
+      vertData[k++] = col[0];
+      vertData[k++] = col[1];
+      vertData[k++] = col[2];
     }
   }
 
-  gl.bufferData(gl.ARRAY_BUFFER, vertData, gl.DYNAMIC_DRAW);
-  gl.uniform2f(uResolution, canvas.width, canvas.height);
+  gl.useProgram(bodyProg);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bodyBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, vertData.subarray(0, need), gl.DYNAMIC_DRAW);
+
+  const stride = FLOATS_PER_VERT * 4;
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, stride, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 2, gl.FLOAT, false, stride, 8);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 1, gl.FLOAT, false, stride, 16);
+  gl.enableVertexAttribArray(3);
+  gl.vertexAttribPointer(3, 3, gl.FLOAT, false, stride, 20);
+
+  gl.uniform2f(uScale, 2 / Math.max(1, canvas.clientWidth), 2 / Math.max(1, canvas.clientHeight));
   gl.drawArrays(gl.TRIANGLES, 0, n * 6);
+
+  gl.disableVertexAttribArray(0);
+  gl.disableVertexAttribArray(1);
+  gl.disableVertexAttribArray(2);
+  gl.disableVertexAttribArray(3);
 }
 
-/* ================= main loop ================= */
-let last = performance.now();
-let acc = 0;
+function render() {
+  resizeCanvas();
+  if (trails) drawFade(TRAIL_FADE);
+  else clearCanvas();
+  drawBodies();
+}
 
-function frame(now) {
-  const dt = Math.min((now - last) / 1000, 0.05);
-  last = now;
-  if (running) {
-    acc += dt;
-    let steps = 0;
-    while (acc >= PHYS_DT && steps < MAX_STEPS) {
-      stepPhysics(PHYS_DT);
-      acc -= PHYS_DT;
-      steps++;
+/* ---------------- physics ---------------- */
+/* Softened pairwise gravity: a_i = sum_j G * m_j * d / (|d|^2 + eps^2)^1.5 */
+function computeAccels() {
+  const n = bodies.length;
+  for (let i = 0; i < n; i++) { bodies[i].ax = 0; bodies[i].ay = 0; }
+  for (let i = 0; i < n; i++) {
+    const a = bodies[i];
+    for (let j = i + 1; j < n; j++) {
+      const b = bodies[j];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const eps = 8 + 0.5 * (a.radius + b.radius);
+      const d2 = dx * dx + dy * dy + eps * eps;
+      const s = G / (d2 * Math.sqrt(d2));
+      a.ax += s * b.mass * dx;
+      a.ay += s * b.mass * dy;
+      b.ax -= s * a.mass * dx;
+      b.ay -= s * a.mass * dy;
     }
-    if (steps === MAX_STEPS) acc = 0; // don't spiral if the tab was throttled
   }
+}
+
+/* Velocity-Verlet (kick-drift-kick), split into fixed-size substeps. */
+function advance(dt) {
+  if (dt <= 0 || !bodies.length) return;
+  const steps = clamp(Math.ceil(dt / PHYS_STEP), 1, MAX_SUBSTEPS);
+  const h = dt / steps;
+  computeAccels();
+  for (let s = 0; s < steps; s++) {
+    for (const b of bodies) { b.vx += b.ax * h * 0.5; b.vy += b.ay * h * 0.5; }
+    for (const b of bodies) { b.x += b.vx * h; b.y += b.vy * h; }
+    computeAccels();
+    for (const b of bodies) { b.vx += b.ax * h * 0.5; b.vy += b.ay * h * 0.5; }
+  }
+}
+
+function barycenter() {
+  let M = 0, x = 0, y = 0;
+  for (const b of bodies) { M += b.mass; x += b.x * b.mass; y += b.y * b.mass; }
+  return M > 0 ? { x: x / M, y: y / M, M } : { x: 0, y: 0, M: 0 };
+}
+
+/* Near-circular orbit: the centripetal balance v^2/r = a_radial gives
+   v = sqrt(a_radial * r), directed along the tangent (common rotation
+   sense for the whole system). Requires accelerations to be current. */
+function setOrbitalVelocity(b, bc) {
+  if (bodies.length < 2) { b.vx = 0; b.vy = 0; return; }
+  const rx = b.x - bc.x;
+  const ry = b.y - bc.y;
+  const r = Math.hypot(rx, ry);
+  if (r < 1e-6) { b.vx = 0; b.vy = 0; return; }
+  const ux = rx / r, uy = ry / r;
+  const aRad = -(b.ax * ux + b.ay * uy);          // component toward barycenter
+  let v = aRad > 0 ? Math.sqrt(aRad * r) : 0;
+  v *= 0.9 + 0.2 * Math.random();                 // mild eccentricity
+  b.vx = -uy * v;
+  b.vy =  ux * v;
+}
+
+function setAllOrbitalVelocities() {
+  computeAccels();
+  const bc = barycenter();
+  for (const b of bodies) setOrbitalVelocity(b, bc);
+  if (bc.M > 0) {                                 // zero net momentum: no drift
+    let px = 0, py = 0;
+    for (const b of bodies) { px += b.vx * b.mass; py += b.vy * b.mass; }
+    const dvx = px / bc.M, dvy = py / bc.M;
+    for (const b of bodies) { b.vx -= dvx; b.vy -= dvy; }
+  }
+}
+
+/* ---------------- placement ---------------- */
+function spreadRange() {
+  const half = Math.min(canvas.clientWidth || 800, canvas.clientHeight || 600) / 2;
+  return { rMin: Math.max(30, half * 0.14), rMax: Math.max(140, half * 0.72) };
+}
+
+/* Random point on an annulus around the screen center (uniform by area),
+   retried a few times to avoid overlapping an existing body. */
+function placeBody(b) {
+  const { rMin, rMax } = spreadRange();
+  let x = 0, y = 0;
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const ang = Math.random() * Math.PI * 2;
+    const r = Math.sqrt(rMin * rMin + (rMax * rMax - rMin * rMin) * Math.random());
+    x = Math.cos(ang) * r;
+    y = Math.sin(ang) * r;
+    let clear = true;
+    for (const o of bodies) {
+      if (o === b) continue;
+      const dx = o.x - x, dy = o.y - y;
+      const minD = o.radius + b.radius + 10;
+      if (dx * dx + dy * dy < minD * minD) { clear = false; break; }
+    }
+    if (clear) break;
+  }
+  b.x = x;
+  b.y = y;
+}
+
+/* ---------------- UI ---------------- */
+function refreshUI() {
+  startBtn.disabled = running || bodies.length === 0;
+  statusEl.classList.toggle('running', running);
+  const count = `${bodies.length} ${bodies.length === 1 ? 'body' : 'bodies'}`;
+  statusEl.textContent = running
+    ? `Running · ${count}`
+    : bodies.length
+      ? `Ready · ${count} — press Start`
+      : 'No bodies — press “+ Add Body”';
+}
+
+function renumber() {
+  bodies.forEach((b, i) => {
+    b.row.querySelector('.body-name').textContent = `Body ${i + 1}`;
+  });
+}
+
+function buildRow(b) {
+  const row = document.createElement('div');
+  row.className = 'body-row';
+  row.innerHTML = `
+    <div class="body-row-head">
+      <span class="dot"></span>
+      <span class="body-name"></span>
+      <button type="button" class="btn-remove" title="Remove body" aria-label="Remove body">&times;</button>
+    </div>
+    <div class="body-fields">
+      <label>Size
+        <input class="in-size" type="number" step="any" min="${SIZE_MIN}" max="${SIZE_MAX}">
+      </label>
+      <label>Mass
+        <input class="in-mass" type="number" step="any" min="${MASS_MIN}" max="${MASS_MAX}">
+      </label>
+    </div>`;
+
+  row.querySelector('.dot').style.background = cssColor(b.color);
+  const sizeIn = row.querySelector('.in-size');
+  const massIn = row.querySelector('.in-mass');
+  sizeIn.value = fmt(b.radius);
+  massIn.value = fmt(b.mass);
+
+  sizeIn.addEventListener('input', () => {
+    const v = parseFloat(sizeIn.value);
+    if (Number.isFinite(v) && v > 0) b.radius = clamp(v, SIZE_MIN, SIZE_MAX);
+  });
+  sizeIn.addEventListener('change', () => { sizeIn.value = fmt(b.radius); });
+
+  massIn.addEventListener('input', () => {
+    const v = parseFloat(massIn.value);
+    if (Number.isFinite(v) && v > 0) b.mass = clamp(v, MASS_MIN, MASS_MAX);
+  });
+  massIn.addEventListener('change', () => { massIn.value = fmt(b.mass); });
+
+  row.querySelector('.btn-remove').addEventListener('click', () => {
+    const i = bodies.indexOf(b);
+    if (i >= 0) bodies.splice(i, 1);
+    row.remove();
+    if (!bodies.length) running = false;
+    renumber();
+    refreshUI();
+  });
+
+  b.row = row;
+  bodyList.appendChild(row);
+}
+
+function addBody(size, mass) {
+  const b = {
+    id: ++bodySeq,
+    x: 0, y: 0, vx: 0, vy: 0, ax: 0, ay: 0,
+    radius: size,
+    mass: mass,
+    color: nextColor(),
+    row: null,
+  };
+  placeBody(b);
+  bodies.push(b);
+  if (running) {           // joining a live system: give it an orbit right away
+    computeAccels();
+    setOrbitalVelocity(b, barycenter());
+  }
+  buildRow(b);
+  renumber();
+  refreshUI();
+  return b;
+}
+
+/* ---------------- controls ---------------- */
+startBtn.addEventListener('click', () => {
+  if (running || !bodies.length) return;
+  setAllOrbitalVelocities();
+  running = true;
+  clearCanvas();
+  refreshUI();
+});
+
+resetBtn.addEventListener('click', () => {
+  running = false;
+  for (const b of bodies) {
+    placeBody(b);
+    b.vx = 0; b.vy = 0; b.ax = 0; b.ay = 0;
+  }
+  clearCanvas();
+  refreshUI();
+});
+
+addBtn.addEventListener('click', () => addBody(DEFAULT_SIZE, DEFAULT_MASS));
+
+$('gravity').addEventListener('input', e => {
+  G = G_DEFAULT * Math.pow(4, (+e.target.value - 50) / 50);   // 0.25x .. 4x
+  $('gravity-value').textContent = (G / G_DEFAULT).toFixed(2) + '×';
+});
+
+$('speed').addEventListener('input', e => {
+  timeScale = +e.target.value;
+  $('speed-value').textContent = timeScale.toFixed(1) + '×';
+});
+
+$('trails').addEventListener('change', e => { trails = e.target.checked; });
+
+/* ---------------- boot ---------------- */
+resizeCanvas();
+for (let i = 0; i < DEFAULT_COUNT; i++) addBody(DEFAULT_SIZE, DEFAULT_MASS);
+refreshUI();
+
+let lastT = performance.now();
+requestAnimationFrame(function frame(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000);
+  lastT = now;
+  if (running) advance(dt * timeScale);
   render();
   requestAnimationFrame(frame);
-}
-
-/* ================= controls ================= */
-startBtn.addEventListener('click', () => {
-  buildBodies(true);
-  acc = 0;
-  running = bodies.length > 0;
 });
 
-stopResetBtn.addEventListener('click', () => {
-  running = false;
-  acc = 0;
-  buildBodies(false); // back to a motionless stack at the origin
-});
-
-addBodyBtn.addEventListener('click', addRow);
-
-/* ================= init ================= */
-if (gl) {
-  setupGL();
-} else {
-  const msg = document.createElement('div');
-  msg.className = 'gl-error';
-  msg.textContent = 'WebGL is not available in this browser.';
-  document.getElementById('stage').appendChild(msg);
-}
-
-for (let i = 0; i < 4; i++) addRow();
-buildBodies(false);
-requestAnimationFrame(frame);
+})();
