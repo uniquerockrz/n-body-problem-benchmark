@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>N-Body Problem — 2D Simulation</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside id="sidebar">
+    <div class="sidebar-top">
+      <h1>N-Body Simulation</h1>
+      <button id="stopResetBtn" class="btn btn-stop" type="button">Stop &amp; Reset</button>
+    </div>
+
+    <div class="sidebar-middle">
+      <button id="addBodyBtn" class="btn btn-add" type="button">+ Add Body</button>
+      <p class="hint">
+        Every body starts at the origin (centre of the screen) and is launched
+        with a random velocity, then moves under the mutual gravity of all the
+        others. Set each body's size and mass below, then press Start.
+      </p>
+      <div id="bodyList"></div>
+    </div>
+
+    <div class="sidebar-bottom">
+      <button id="startBtn" class="btn btn-start" type="button">Start Simulation</button>
+    </div>
+  </aside>
+
+  <main id="stage">
+    <canvas id="glcanvas"></canvas>
+  </main>
+
+  <script src="script.js"></script>
+</body>
+</html>
