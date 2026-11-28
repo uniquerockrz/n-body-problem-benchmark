@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>N-Body Simulation</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <canvas id="simulationCanvas"></canvas>
+        <div class="sidebar">
+            <div class="top-controls">
+                <button id="stopResetBtn" class="control-btn">Stop</button>
+            </div>
+
+            <div class="body-controls">
+                <h3>Bodies</h3>
+                <div id="bodiesContainer"></div>
+                <button id="addBodyBtn" class="control-btn">Add Body</button>
+            </div>
+
+            <div class="bottom-controls">
+                <button id="startSimulationBtn" class="control-btn primary">Start Simulation</button>
+            </div>
+        </div>
+    </div>
+    <script src="simulation.js"></script>
+</body>
+</html>
