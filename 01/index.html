@@ -1,57 +1,65 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>N-Body Problem — 2D Gravity Simulator</title>
-  <link rel="stylesheet" href="style.css">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>N-Body Simulation</title>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <aside id="sidebar">
-    <div class="sidebar-top">
-      <h1>N-Body Simulator</h1>
-      <p class="subtitle">Newtonian gravity &middot; rendered with WebGL</p>
-      <button id="btn-reset" type="button" class="btn btn-danger"
-              title="Stop the simulation and scatter the bodies again">&#9632; Stop &amp; Reset</button>
+<div id="app">
+  <header id="top-bar">
+    <h1>N-Body Simulation</h1>
+    <div class="top-actions">
+      <button id="stop-btn" type="button">Stop</button>
+      <button id="reset-btn" type="button">Reset</button>
+      <button id="add-body-btn" type="button">Add Body</button>
     </div>
+  </header>
 
-    <div class="sidebar-scroll">
+  <main id="main">
+    <aside id="sidebar">
       <section class="panel">
-        <h2>Simulation</h2>
-        <div class="control">
-          <div class="control-label"><span>Gravity strength</span><span id="gravity-value">1.00&times;</span></div>
-          <input type="range" id="gravity" min="0" max="100" value="50">
-        </div>
-        <div class="control">
-          <div class="control-label"><span>Time speed</span><span id="speed-value">1.0&times;</span></div>
-          <input type="range" id="speed" min="0.1" max="3" step="0.1" value="1">
-        </div>
-        <label class="checkbox">
-          <input type="checkbox" id="trails" checked>
-          Draw orbit trails
+        <h2>Bodies</h2>
+        <div id="bodies-list"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Physics</h2>
+        <label class="control-row">
+          <span>Gravity (G)</span>
+          <input id="gravity-input" type="number" min="0.001" max="100" step="0.1" value="1">
+        </label>
+        <label class="control-row">
+          <span>Time scale</span>
+          <input id="timescale-input" type="number" min="0.01" max="20" step="0.1" value="1">
+        </label>
+        <label class="control-row checkbox-row">
+          <input id="trails-input" type="checkbox" checked>
+          <span>Show trails</span>
         </label>
       </section>
 
       <section class="panel">
-        <div class="panel-head">
-          <h2>Bodies</h2>
-          <button id="btn-add" type="button" class="btn btn-neutral">+ Add Body</button>
+        <h2>Stats</h2>
+        <div id="stats">
+          <div><span>Elapsed</span><strong id="stat-time">0.00 s</strong></div>
+          <div><span>Bodies</span><strong id="stat-bodies">0</strong></div>
+          <div><span>Total mass</span><strong id="stat-mass">0</strong></div>
+          <div><span>FPS</span><strong id="stat-fps">0</strong></div>
         </div>
-        <div id="body-list"></div>
-        <p class="hint">Tip: give one body a much larger mass (e.g. 500) and the rest will orbit it like a sun.</p>
       </section>
-    </div>
+    </aside>
 
-    <div class="sidebar-bottom">
-      <div id="status">Ready</div>
-      <button id="btn-start" type="button" class="btn btn-primary">&#9654; Start Simulation</button>
+    <div id="canvas-wrap">
+      <canvas id="sim-canvas"></canvas>
     </div>
-  </aside>
-
-  <main id="stage">
-    <canvas id="glcanvas"></canvas>
   </main>
 
-  <script src="script.js" defer></script>
+  <footer id="bottom-bar">
+    <button id="start-btn" type="button">Start</button>
+  </footer>
+</div>
+<script src="script.js"></script>
 </body>
 </html>
