@@ -1,31 +1,101 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>N-Body Simulation</title>
-    <link rel="stylesheet" href="styles.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>N-Body Simulation</title>
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-    <div class="container">
-        <canvas id="simulationCanvas"></canvas>
-        <div class="sidebar">
-            <div class="controls-header">
-                <h2>N-Body Simulation</h2>
-                <button id="stopResetBtn" class="control-btn">Stop & Reset</button>
-            </div>
+  <div id="app">
+    <!-- Sidebar with controls -->
+    <aside id="sidebar">
+      <div class="sidebar-scroll">
+        <h1 class="title">🌌 N-Body Simulation</h1>
+        <p class="subtitle">Spherical bodies obeying Newtonian gravity.</p>
 
-            <div class="bodies-section">
-                <h3>Bodies</h3>
-                <div id="bodiesList"></div>
-                <button id="addBodyBtn" class="control-btn">Add Body</button>
-            </div>
+        <!-- Top: Stop & Reset -->
+        <section class="control-group">
+          <button id="stopResetBtn" class="btn btn-danger" type="button">
+            ⏹ Stop &amp; Reset
+          </button>
+        </section>
 
-            <div class="start-section">
-                <button id="startBtn" class="control-btn primary">Start Simulation</button>
-            </div>
+        <!-- Physics settings -->
+        <section class="control-group">
+          <h2>Settings</h2>
+
+          <label class="field">
+            <span>Random bodies: <strong id="numBodiesVal">8</strong></span>
+            <input id="numBodies" type="range" min="1" max="40" value="8" step="1" />
+          </label>
+
+          <label class="field">
+            <span>Gravity (G): <strong id="gravityVal">0.60</strong></span>
+            <input id="gravity" type="range" min="0" max="3" step="0.05" value="0.6" />
+          </label>
+
+          <label class="field">
+            <span>Sim speed: <strong id="speedVal">1.0x</strong></span>
+            <input id="simSpeed" type="range" min="0.1" max="3" step="0.1" value="1" />
+          </label>
+
+          <label class="field checkbox">
+            <input id="trails" type="checkbox" checked />
+            <span>Show motion trails</span>
+          </label>
+
+          <label class="field checkbox">
+            <input id="glow" type="checkbox" checked />
+            <span>Show edge glow</span>
+          </label>
+        </section>
+
+        <!-- Add custom bodies -->
+        <section class="control-group">
+          <h2>Add Custom Bodies</h2>
+          <div id="bodyInputs" class="body-inputs"></div>
+          <button id="addBodyBtn" class="btn btn-add" type="button">➕ Add Body</button>
+          <p class="hint">
+            Each added body has a <strong>Size</strong> and <strong>Mass</strong>
+            (default <strong>10</strong> &amp; <strong>10</strong>).
+            They are placed at random positions when you start.
+          </p>
+        </section>
+
+        <!-- Bottom: Start -->
+        <section class="control-group start-group">
+          <button id="startBtn" class="btn btn-start" type="button">
+            ▶ Start Simulation
+          </button>
+        </section>
+
+        <!-- Stats -->
+        <section class="stats">
+          <div>Bodies: <span id="bodyCountDisplay">0</span></div>
+          <div>FPS: <span id="fpsDisplay">0</span></div>
+          <div>State: <span id="stateDisplay">stopped</span></div>
+        </section>
+      </div>
+    </aside>
+
+    <!-- Simulation stage -->
+    <main id="stage">
+      <canvas id="gl"></canvas>
+      <div id="overlay" class="overlay">
+        <div class="overlay-card">
+          <h2>Gravity in action</h2>
+          <p>Bodies begin at random positions and revolve one another under mutual grav&shy;ity.</p>
+          <p class="muted">
+            Configure the options in the sidebar, then press
+            <strong>Start Simulation</strong>.
+          </p>
+          <p class="muted small">Tip: click anywhere on the simulation to drop in a new body.</p>
         </div>
-    </div>
-    <script src="simulation.js"></script>
+      </div>
+    </main>
+  </div>
+
+  <script src="main.js"></script>
 </body>
 </html>
