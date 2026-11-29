@@ -1,391 +1,425 @@
-(function () {
-  'use strict';
+'use strict';
 
-  // ---------- State ----------
-  const state = {
-    bodies: [],        // { id, x, y, vx, vy, radius, mass, color, trail: [] }
-    running: false,
-    initialized: false,
-    time: 0,
-    gravity: 1,
-    timeScale: 1,
-    showTrails: true,
-    nextId: 1,
-    fps: 0,
-    lastFrame: 0,
-    fpsFrames: 0,
-    fpsTime: 0,
-    trailMax: 60,
+/* ============================================================
+   N-Body Simulation
+   2D Newtonian gravity, semi-implicit Euler integration.
+   No external libraries; rendering uses the native 2D canvas.
+   ============================================================ */
+
+const canvas = document.getElementById('simCanvas');
+const ctx = canvas.getContext('2d');
+const wrap = document.getElementById('canvasWrap');
+const bodyListEl = document.getElementById('bodyList');
+const addBtn = document.getElementById('addBtn');
+const startBtn = document.getElementById('startBtn');
+const resetBtn = document.getElementById('resetBtn');
+
+const G = 1;          // gravitational constant (scaled world units)
+const EPS = 2;        // softening constant, avoids singular forces at close range
+const DT = 0.5;       // physics timestep
+const SUBSTEPS = 8;   // integration substeps per animation frame
+const DEFAULT_SIZE = 10;
+const DEFAULT_MASS = 10;
+const INITIAL_BODY_COUNT = 6;
+
+let bodies = [];      // [{ id, size, mass, color, x, y, vx, vy }]
+let running = false;
+let animId = null;
+
+// camera (smooth-follow of the cluster center of mass)
+let camX = 0;
+let camY = 0;
+let camScale = 1;
+
+let dpr = Math.max(1, window.devicePixelRatio || 1);
+
+/* ---------------------------------------------------------- */
+/* utilities                                                   */
+/* ---------------------------------------------------------- */
+
+function rand(a, b) {
+  return a + Math.random() * (b - a);
+}
+
+function randomColor() {
+  return {
+    hue: Math.floor(Math.random() * 360),
+    sat: Math.floor(rand(65, 92)),
+    light: Math.floor(rand(48, 64)),
   };
+}
 
-  const canvas = document.getElementById('sim-canvas');
-  const ctx = canvas.getContext('2d');
-  const bodiesList = document.getElementById('bodies-list');
-  const gravityInput = document.getElementById('gravity-input');
-  const timescaleInput = document.getElementById('timescale-input');
-  const trailsInput = document.getElementById('trails-input');
-  const startBtn = document.getElementById('start-btn');
-  const stopBtn = document.getElementById('stop-btn');
-  const resetBtn = document.getElementById('reset-btn');
-  const addBodyBtn = document.getElementById('add-body-btn');
-  const statTime = document.getElementById('stat-time');
-  const statBodies = document.getElementById('stat-bodies');
-  const statMass = document.getElementById('stat-mass');
-  const statFps = document.getElementById('stat-fps');
+function colorOf(c, lightDelta = 0) {
+  return `hsl(${c.hue}, ${c.sat}%, ${Math.min(88, c.light + lightDelta)}%)`;
+}
 
-  const BASE_DT = 1 / 60; // simulation step (seconds of sim time)
-  const SUBSTEPS = 4;     // integration substeps per frame
+function randomId() {
+  return Math.random().toString(36).slice(2, 10);
+}
 
-  // ---------- Sizing ----------
-  function resizeCanvas() {
-    const wrap = document.getElementById('canvas-wrap');
-    const rect = wrap.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-    canvas.height = Math.max(1, Math.floor(rect.height * dpr));
-    canvas.style.width = rect.width + 'px';
-    canvas.style.height = rect.height + 'px';
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+/* ---------------------------------------------------------- */
+/* body creation / layout                                      */
+/* ---------------------------------------------------------- */
+
+function createBody(size = DEFAULT_SIZE, mass = DEFAULT_MASS) {
+  return {
+    id: randomId(),
+    size: Math.max(2, size),
+    mass: Math.max(0.1, mass),
+    color: randomColor(),
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+  };
+}
+
+function totalMass() {
+  return bodies.reduce((sum, b) => sum + b.mass, 0);
+}
+
+function clusterCenter() {
+  if (bodies.length === 0) return { x: 0, y: 0 };
+  let mx = 0;
+  let my = 0;
+  let mt = 0;
+  for (const b of bodies) {
+    mx += b.x * b.mass;
+    my += b.y * b.mass;
+    mt += b.mass;
   }
-  window.addEventListener('resize', resizeCanvas);
+  return { x: mx / mt, y: my / mt };
+}
 
-  // ---------- Random helpers ----------
-  function randomColor() {
-    // bright, saturated colors that read well on black
-    const hue = Math.floor(Math.random() * 360);
-    return `hsl(${hue}, 85%, ${55 + Math.floor(Math.random() * 15)}%)`;
+/* Random center ("random point") + spread + orbital velocity.
+   Bodies are placed at distinct radii (inner fast, outer slow) so the
+   system starts revolving like planets. */
+function layoutBodies() {
+  if (bodies.length === 0) return;
+
+  const cx = rand(-140, 140);
+  const cy = rand(-140, 140);
+  const M = totalMass();
+  const sign = Math.random() < 0.5 ? -1 : 1; // all bodies orbit the same way
+  const n = bodies.length;
+  const innerR = 60;
+  const outerR = 60 + (n - 1) * 55;
+
+  bodies.forEach((b, i) => {
+    const r = innerR + (outerR - innerR) * (n === 1 ? 0 : i / (n - 1)) * rand(0.9, 1.1);
+    const ang = Math.random() * Math.PI * 2;
+    b.x = cx + Math.cos(ang) * r;
+    b.y = cy + Math.sin(ang) * r;
+
+    // circular-orbit speed around the cluster center (scaled by total mass)
+    const speed = Math.sqrt((G * M) / r) * rand(0.95, 1.05);
+    b.vx = -Math.sin(ang) * sign * speed;
+    b.vy = Math.cos(ang) * sign * speed;
+  });
+}
+
+function addBody(size = DEFAULT_SIZE, mass = DEFAULT_MASS) {
+  const b = createBody(size, mass);
+  const cc = clusterCenter();
+  // place the new body just outside the existing spread
+  let maxR = 0;
+  for (const other of bodies) {
+    const d = Math.hypot(other.x - cc.x, other.y - cc.y);
+    if (d > maxR) maxR = d;
+  }
+  const dist = Math.max(maxR + 55, 110) * rand(0.95, 1.1);
+  const ang = Math.random() * Math.PI * 2;
+  b.x = cc.x + Math.cos(ang) * dist;
+  b.y = cc.y + Math.sin(ang) * dist;
+  const M = totalMass() + b.mass;
+  const sign = Math.random() < 0.5 ? -1 : 1;
+  const speed = Math.sqrt((G * M) / dist) * rand(0.95, 1.05);
+  b.vx = -Math.sin(ang) * sign * speed;
+  b.vy = Math.cos(ang) * sign * speed;
+  bodies.push(b);
+}
+
+function removeBody(id) {
+  bodies = bodies.filter((b) => b.id !== id);
+}
+
+/* ---------------------------------------------------------- */
+/* physics                                                     */
+/* ---------------------------------------------------------- */
+
+function step(dt) {
+  const n = bodies.length;
+  if (n === 0) return;
+
+  const ax = new Array(n).fill(0);
+  const ay = new Array(n).fill(0);
+
+  for (let i = 0; i < n; i++) {
+    const bi = bodies[i];
+    for (let j = i + 1; j < n; j++) {
+      const bj = bodies[j];
+      const dx = bj.x - bi.x;
+      const dy = bj.y - bi.y;
+      const r2 = dx * dx + dy * dy + EPS * EPS;
+      const r = Math.sqrt(r2);
+      const f = (G * bi.mass * bj.mass) / r2; // gravitational force magnitude
+      const fx = (f * dx) / r;
+      const fy = (f * dy) / r;
+      ax[i] += fx / bi.mass;
+      ay[i] += fy / bi.mass;
+      ax[j] -= fx / bj.mass;
+      ay[j] -= fy / bj.mass;
+    }
   }
 
-  function canvasSize() {
-    const rect = canvas.getBoundingClientRect();
-    return { w: rect.width, h: rect.height };
+  for (let i = 0; i < n; i++) {
+    const b = bodies[i];
+    b.vx += ax[i] * dt;
+    b.vy += ay[i] * dt;
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+  }
+}
+
+/* ---------------------------------------------------------- */
+/* camera + rendering                                          */
+/* ---------------------------------------------------------- */
+
+function cameraTargets() {
+  const w = wrap.clientWidth;
+  const h = wrap.clientHeight;
+  if (bodies.length === 0 || w === 0 || h === 0) {
+    return { x: 0, y: 0, scale: 1 };
   }
 
-  // ---------- Initialization ----------
-  function initBodies() {
-    const { w, h } = canvasSize();
-    // random cluster center
-    const cx = w * (0.3 + Math.random() * 0.4);
-    const cy = h * (0.3 + Math.random() * 0.4);
-    const spread = Math.min(w, h) * 0.22;
+  const cc = clusterCenter();
+  let maxR = 0;
+  for (const b of bodies) {
+    const d = Math.hypot(b.x - cc.x, b.y - cc.y) + Math.max(b.size, 2);
+    if (d > maxR) maxR = d;
+  }
+  maxR = Math.max(maxR, 40);
 
-    // cluster center of mass for orbital speeds
-    let mx = 0, my = 0, tot = 0;
-    state.bodies.forEach(b => {
-      b.x = cx + (Math.random() - 0.5) * 2 * spread;
-      b.y = cy + (Math.random() - 0.5) * 2 * spread;
-      mx += b.x * b.mass; my += b.y * b.mass; tot += b.mass;
+  return {
+    x: cc.x,
+    y: cc.y,
+    scale: (Math.min(w, h) * 0.44) / maxR,
+  };
+}
+
+function resetCamera() {
+  const t = cameraTargets();
+  camX = t.x;
+  camY = t.y;
+  camScale = t.scale;
+}
+
+function updateCamera() {
+  const t = cameraTargets();
+  camX += (t.x - camX) * 0.08;
+  camY += (t.y - camY) * 0.08;
+  camScale += (t.scale - camScale) * 0.08;
+}
+
+function draw() {
+  const w = wrap.clientWidth;
+  const h = wrap.clientHeight;
+  if (w === 0 || h === 0) return;
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.save();
+  ctx.translate(w / 2, h / 2);
+  ctx.scale(camScale, camScale);
+  ctx.translate(-camX, -camY);
+
+  for (const b of bodies) {
+    const r = Math.max(b.size, 1);
+    const g = ctx.createRadialGradient(
+      b.x - r * 0.35,
+      b.y - r * 0.35,
+      r * 0.1,
+      b.x,
+      b.y,
+      r
+    );
+    g.addColorStop(0, colorOf(b.color, 26));
+    g.addColorStop(1, colorOf(b.color));
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+/* ---------------------------------------------------------- */
+/* simulation loop                                             */
+/* ---------------------------------------------------------- */
+
+function frame() {
+  if (!running) return;
+  for (let s = 0; s < SUBSTEPS; s++) step(DT);
+  updateCamera();
+  draw();
+  animId = requestAnimationFrame(frame);
+}
+
+function startSimulation() {
+  if (running) return;
+  running = true;
+  startBtn.disabled = true;
+  startBtn.textContent = 'Running…';
+  animId = requestAnimationFrame(frame);
+}
+
+function stopSimulation() {
+  running = false;
+  if (animId !== null) cancelAnimationFrame(animId);
+  animId = null;
+  startBtn.disabled = false;
+  startBtn.textContent = 'Start Simulation';
+}
+
+function resetSimulation() {
+  stopSimulation();
+  layoutBodies();
+  resetCamera();
+  draw();
+}
+
+/* ---------------------------------------------------------- */
+/* sidebar UI                                                  */
+/* ---------------------------------------------------------- */
+
+function buildBodyList() {
+  bodyListEl.innerHTML = '';
+
+  bodies.forEach((b, index) => {
+    const row = document.createElement('div');
+    row.className = 'body-row';
+
+    const swatch = document.createElement('span');
+    swatch.className = 'swatch';
+    swatch.style.background = colorOf(b.color, 10);
+    row.appendChild(swatch);
+
+    const label = document.createElement('span');
+    label.className = 'body-label';
+    label.textContent = `Body ${index + 1}`;
+    row.appendChild(label);
+
+    const sizeField = document.createElement('label');
+    sizeField.className = 'field';
+    const sizeCaption = document.createElement('span');
+    sizeCaption.textContent = 'Size';
+    const sizeInput = document.createElement('input');
+    sizeInput.type = 'number';
+    sizeInput.min = '2';
+    sizeInput.max = '60';
+    sizeInput.step = '1';
+    sizeInput.value = b.size;
+    sizeInput.addEventListener('change', () => {
+      const v = parseInt(sizeInput.value, 10);
+      b.size = Number.isFinite(v) ? Math.min(60, Math.max(2, v)) : DEFAULT_SIZE;
+      sizeInput.value = b.size;
+      if (!running) draw();
     });
-    const comX = mx / tot, comY = my / tot;
+    sizeField.appendChild(sizeCaption);
+    sizeField.appendChild(sizeInput);
+    row.appendChild(sizeField);
 
-    // ensure bodies start at least some minimum distance apart
-    for (let i = 0; i < state.bodies.length; i++) {
-      for (let j = i + 1; j < state.bodies.length; j++) {
-        const a = state.bodies[i], b = state.bodies[j];
-        let dx = b.x - a.x, dy = b.y - a.y;
-        let d = Math.hypot(dx, dy);
-        const minDist = (a.radius + b.radius) * 2.5;
-        if (d < minDist) {
-          if (d < 0.01) { dx = 1; dy = 0; d = 1; }
-          const push = (minDist - d) / 2;
-          a.x -= (dx / d) * push; a.y -= (dy / d) * push;
-          b.x += (dx / d) * push; b.y += (dy / d) * push;
-        }
-      }
-    }
-
-    // total mass for orbital speeds
-    tot = state.bodies.reduce((s, b) => s + b.mass, 0);
-
-    state.bodies.forEach(b => {
-      const dx = b.x - comX, dy = b.y - comY;
-      const dist = Math.max(Math.hypot(dx, dy), 20);
-      // circular-orbit speed around the cluster center
-      const v = Math.sqrt((state.gravity * tot) / dist);
-      // tangential direction (perpendicular to radial direction)
-      const sign = Math.random() < 0.5 ? 1 : -1;
-      b.vx = (-dy / dist) * v * sign * (0.85 + Math.random() * 0.3);
-      b.vy = (dx / dist) * v * sign * (0.85 + Math.random() * 0.3);
-      b.trail = [];
+    const massField = document.createElement('label');
+    massField.className = 'field';
+    const massCaption = document.createElement('span');
+    massCaption.textContent = 'Mass';
+    const massInput = document.createElement('input');
+    massInput.type = 'number';
+    massInput.min = '0.1';
+    massInput.max = '1000';
+    massInput.step = '0.1';
+    massInput.value = b.mass;
+    massInput.addEventListener('change', () => {
+      const v = parseFloat(massInput.value);
+      b.mass = Number.isFinite(v) ? Math.min(1000, Math.max(0.1, v)) : DEFAULT_MASS;
+      massInput.value = b.mass;
+      if (!running) draw();
     });
+    massField.appendChild(massCaption);
+    massField.appendChild(massInput);
+    row.appendChild(massField);
 
-    state.time = 0;
-    state.initialized = true;
-  }
-
-  function makeBody(radius, mass) {
-    const { w, h } = canvasSize();
-    const cx = w * 0.5 + (Math.random() - 0.5) * w * 0.3;
-    const cy = h * 0.5 + (Math.random() - 0.5) * h * 0.3;
-    return {
-      id: state.nextId++,
-      x: cx, y: cy, vx: 0, vy: 0,
-      radius: radius,
-      mass: mass,
-      color: randomColor(),
-      trail: [],
-    };
-  }
-
-  function spawnBodyOrbital(b) {
-    // give a freshly added body an orbital velocity around the cluster center
-    const { w, h } = canvasSize();
-    let mx = 0, my = 0, tot = 0;
-    state.bodies.forEach(x => { mx += x.x * x.mass; my += x.y * x.mass; tot += x.mass; });
-    const comX = tot ? mx / tot : w / 2, comY = tot ? my / tot : h / 2;
-    const dx = b.x - comX, dy = b.y - comY;
-    const dist = Math.max(Math.hypot(dx, dy), 20);
-    const v = Math.sqrt((state.gravity * tot) / dist);
-    const sign = Math.random() < 0.5 ? 1 : -1;
-    b.vx = (-dy / dist) * v * sign * (0.85 + Math.random() * 0.3);
-    b.vy = (dx / dist) * v * sign * (0.85 + Math.random() * 0.3);
-  }
-
-  // ---------- Physics ----------
-  function step(dt) {
-    const G = state.gravity;
-    const bodies = state.bodies;
-
-    // acceleration due to all other bodies
-    for (const b of bodies) { b.ax = 0; b.ay = 0; }
-    for (let i = 0; i < bodies.length; i++) {
-      for (let j = i + 1; j < bodies.length; j++) {
-        const a = bodies[i], b = bodies[j];
-        const dx = b.x - a.x, dy = b.y - a.y;
-        const dist2 = dx * dx + dy * dy + 1e-9;
-        const dist = Math.sqrt(dist2);
-        const force = (G * a.mass * b.mass) / dist2;
-        const fx = (force * dx) / dist;
-        const fy = (force * dy) / dist;
-        a.ax += fx / a.mass;
-        a.ay += fy / a.mass;
-        b.ax -= fx / b.mass;
-        b.ay -= fy / b.mass;
-      }
-    }
-    for (const b of bodies) {
-      b.vx += b.ax * dt;
-      b.vy += b.ay * dt;
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-      if (state.showTrails) {
-        b.trail.push({ x: b.x, y: b.y });
-        if (b.trail.length > state.trailMax) b.trail.shift();
-      }
-    }
-    state.time += dt;
-  }
-
-  // ---------- Rendering ----------
-  function draw() {
-    const { w, h } = canvasSize();
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, w, h);
-
-    // trails
-    if (state.showTrails) {
-      for (const b of state.bodies) {
-        if (b.trail.length < 2) continue;
-        ctx.strokeStyle = b.color;
-        ctx.globalAlpha = 0.35;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(b.trail[0].x, b.trail[0].y);
-        for (let i = 1; i < b.trail.length; i++) ctx.lineTo(b.trail[i].x, b.trail[i].y);
-        ctx.lineTo(b.x, b.y);
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
-    }
-
-    // bodies
-    for (const b of state.bodies) {
-      const grad = ctx.createRadialGradient(
-        b.x - b.radius * 0.3, b.y - b.radius * 0.3, b.radius * 0.2,
-        b.x, b.y, b.radius
-      );
-      grad.addColorStop(0, '#ffffff');
-      grad.addColorStop(0.25, b.color);
-      grad.addColorStop(1, shadeColor(b.color, -0.4));
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
-      ctx.fillStyle = grad;
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    }
-  }
-
-  function shadeColor(hsl, amount) {
-    // hsl is like "hsl(120, 85%, 65%)" — darken/lighten by adjusting lightness
-    const m = hsl.match(/hsl\((\d+),\s*(\d+)%,\s*(\d+)%\)/);
-    if (!m) return hsl;
-    const h = m[1], s = m[2];
-    let l = parseInt(m[3], 10) + amount * 100;
-    l = Math.max(5, Math.min(95, l));
-    return `hsl(${h}, ${s}%, ${l}%)`;
-  }
-
-  // ---------- Sidebar rendering ----------
-  function renderBodiesList() {
-    bodiesList.innerHTML = '';
-    state.bodies.forEach((b, i) => {
-      const row = document.createElement('div');
-      row.className = 'body-row';
-      row.innerHTML = `
-        <span class="swatch" style="background:${b.color}"></span>
-        <label>Size
-          <input type="number" min="1" max="200" step="1" value="${b.radius}" data-id="${b.id}" data-field="size">
-        </label>
-        <label>Mass
-          <input type="number" min="0.1" max="1000" step="0.5" value="${b.mass}" data-id="${b.id}" data-field="mass">
-        </label>
-        <button type="button" class="remove-btn" data-id="${b.id}" title="Remove body">×</button>
-      `;
-      bodiesList.appendChild(row);
+    const removeBtn = document.createElement('button');
+    removeBtn.className = 'remove-btn';
+    removeBtn.type = 'button';
+    removeBtn.title = 'Remove body';
+    removeBtn.textContent = '✕';
+    removeBtn.addEventListener('click', () => {
+      removeBody(b.id);
+      resetCamera();
+      buildBodyList();
+      if (!running) draw();
     });
-  }
+    row.appendChild(removeBtn);
 
-  bodiesList.addEventListener('change', (e) => {
-    const target = e.target;
-    if (!target.matches('input[data-id]')) return;
-    const id = Number(target.dataset.id);
-    const body = state.bodies.find(b => b.id === id);
-    if (!body) return;
-    const field = target.dataset.field;
-    let val = parseFloat(target.value);
-    if (!isFinite(val)) val = field === 'size' ? 10 : 10;
-    if (field === 'size') {
-      val = Math.max(1, Math.min(200, val));
-      body.radius = val;
-    } else {
-      val = Math.max(0.1, Math.min(1000, val));
-      body.mass = val;
-    }
-    target.value = val;
-    updateStats();
+    bodyListEl.appendChild(row);
   });
+}
 
-  bodiesList.addEventListener('click', (e) => {
-    const btn = e.target.closest('.remove-btn');
-    if (!btn) return;
-    const id = Number(btn.dataset.id);
-    state.bodies = state.bodies.filter(b => b.id !== id);
-    renderBodiesList();
-    updateStats();
-    if (state.bodies.length === 0) {
-      state.running = false;
-      startBtn.disabled = true;
-    }
-  });
+/* ---------------------------------------------------------- */
+/* canvas sizing                                               */
+/* ---------------------------------------------------------- */
 
-  // ---------- Controls ----------
-  gravityInput.addEventListener('change', () => {
-    const v = parseFloat(gravityInput.value);
-    state.gravity = isFinite(v) && v > 0 ? v : 1;
-    gravityInput.value = state.gravity;
-  });
+function resizeCanvas() {
+  dpr = Math.max(1, window.devicePixelRatio || 1);
+  const w = wrap.clientWidth;
+  const h = wrap.clientHeight;
+  canvas.width = Math.max(1, Math.floor(w * dpr));
+  canvas.height = Math.max(1, Math.floor(h * dpr));
+}
 
-  timescaleInput.addEventListener('change', () => {
-    const v = parseFloat(timescaleInput.value);
-    state.timeScale = isFinite(v) && v > 0 ? v : 1;
-    timescaleInput.value = state.timeScale;
-  });
+/* ---------------------------------------------------------- */
+/* wiring                                                      */
+/* ---------------------------------------------------------- */
 
-  trailsInput.addEventListener('change', () => {
-    state.showTrails = trailsInput.checked;
-    if (!state.showTrails) state.bodies.forEach(b => b.trail = []);
-  });
-
-  addBodyBtn.addEventListener('click', () => {
-    const body = makeBody(10, 10);
-    state.bodies.push(body);
-    if (state.initialized) {
-      // keep the orbital behavior of the new body around the cluster center
-      spawnBodyOrbital(body);
-    }
-    renderBodiesList();
-    updateStats();
-    startBtn.disabled = false;
-  });
-
-  stopBtn.addEventListener('click', () => {
-    state.running = false;
-    startBtn.textContent = 'Start';
-    startBtn.disabled = false;
-    stopBtn.disabled = true;
-    resetBtn.disabled = false;
-  });
-
-  resetBtn.addEventListener('click', () => {
-    state.running = false;
-    state.time = 0;
-    state.initialized = false;
-    startBtn.textContent = 'Start';
-    startBtn.disabled = false;
-    stopBtn.disabled = true;
-    resetBtn.disabled = false;
-    if (state.bodies.length === 0) {
-      // keep at least the default bodies if user removed them all
-      state.bodies.push(makeBody(10, 10));
-      renderBodiesList();
-    }
-    initBodies();
-    updateStats();
-  });
-
-  startBtn.addEventListener('click', () => {
-    if (state.bodies.length === 0) {
-      state.bodies.push(makeBody(10, 10));
-      renderBodiesList();
-    }
-    if (!state.initialized) {
-      initBodies();
-    }
-    state.running = true;
-    startBtn.textContent = 'Paused';
-    startBtn.disabled = true;
-    stopBtn.disabled = false;
-    resetBtn.disabled = false;
-  });
-
-  // ---------- Stats ----------
-  function updateStats() {
-    statBodies.textContent = state.bodies.length;
-    statMass.textContent = state.bodies.reduce((s, b) => s + b.mass, 0).toFixed(1);
-  }
-
-  // ---------- Main loop ----------
-  function frame(ts) {
-    // FPS tracking
-    if (state.lastFrame) {
-      const dt = ts - state.lastFrame;
-      state.fpsTime += dt; state.fpsFrames += 1;
-      if (state.fpsTime >= 500) {
-        state.fps = Math.round((state.fpsFrames * 1000) / state.fpsTime);
-        state.fpsFrames = 0; state.fpsTime = 0;
-        statFps.textContent = state.fps;
-      }
-    }
-    state.lastFrame = ts;
-
-    if (state.running && state.bodies.length > 0) {
-      const dt = BASE_DT * state.timeScale;
-      const sub = SUBSTEPS;
-      for (let i = 0; i < sub; i++) step(dt / sub);
-      statTime.textContent = state.time.toFixed(2) + ' s';
-    }
-
+addBtn.addEventListener('click', () => {
+  addBody(DEFAULT_SIZE, DEFAULT_MASS);
+  buildBodyList();
+  if (!running) {
+    resetCamera();
     draw();
-    requestAnimationFrame(frame);
   }
+});
 
-  // ---------- Boot ----------
+startBtn.addEventListener('click', () => {
+  startSimulation();
+});
+
+resetBtn.addEventListener('click', () => {
+  resetSimulation();
+});
+
+window.addEventListener('resize', () => {
   resizeCanvas();
-  // start with 3 default bodies
-  for (let i = 0; i < 3; i++) state.bodies.push(makeBody(10, 10));
-  renderBodiesList();
-  updateStats();
-  requestAnimationFrame(frame);
-})();
+  draw();
+});
+
+/* ---------------------------------------------------------- */
+/* init                                                        */
+/* ---------------------------------------------------------- */
+
+function init() {
+  for (let i = 0; i < INITIAL_BODY_COUNT; i++) {
+    bodies.push(createBody(DEFAULT_SIZE, DEFAULT_MASS));
+  }
+  layoutBodies();
+  resizeCanvas();
+  resetCamera();
+  buildBodyList();
+  draw();
+}
+
+init();

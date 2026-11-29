@@ -1,65 +1,32 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>N-Body Simulation</title>
-<link rel="stylesheet" href="style.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>N-Body Simulation</title>
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-<div id="app">
-  <header id="top-bar">
+  <header id="topbar">
     <h1>N-Body Simulation</h1>
-    <div class="top-actions">
-      <button id="stop-btn" type="button">Stop</button>
-      <button id="reset-btn" type="button">Reset</button>
-      <button id="add-body-btn" type="button">Add Body</button>
-    </div>
+    <button id="resetBtn" title="Stop the simulation and reset the bodies">Stop / Reset</button>
   </header>
 
-  <main id="main">
-    <aside id="sidebar">
-      <section class="panel">
-        <h2>Bodies</h2>
-        <div id="bodies-list"></div>
-      </section>
-
-      <section class="panel">
-        <h2>Physics</h2>
-        <label class="control-row">
-          <span>Gravity (G)</span>
-          <input id="gravity-input" type="number" min="0.001" max="100" step="0.1" value="1">
-        </label>
-        <label class="control-row">
-          <span>Time scale</span>
-          <input id="timescale-input" type="number" min="0.01" max="20" step="0.1" value="1">
-        </label>
-        <label class="control-row checkbox-row">
-          <input id="trails-input" type="checkbox" checked>
-          <span>Show trails</span>
-        </label>
-      </section>
-
-      <section class="panel">
-        <h2>Stats</h2>
-        <div id="stats">
-          <div><span>Elapsed</span><strong id="stat-time">0.00 s</strong></div>
-          <div><span>Bodies</span><strong id="stat-bodies">0</strong></div>
-          <div><span>Total mass</span><strong id="stat-mass">0</strong></div>
-          <div><span>FPS</span><strong id="stat-fps">0</strong></div>
-        </div>
-      </section>
-    </aside>
-
-    <div id="canvas-wrap">
-      <canvas id="sim-canvas"></canvas>
+  <div id="main">
+    <div id="canvasWrap">
+      <canvas id="simCanvas"></canvas>
     </div>
-  </main>
 
-  <footer id="bottom-bar">
-    <button id="start-btn" type="button">Start</button>
-  </footer>
-</div>
-<script src="script.js"></script>
+    <aside id="sidebar">
+      <h2>Bodies</h2>
+      <div id="bodyList"></div>
+      <button id="addBtn">+ Add Body</button>
+      <p class="hint">Defaults: size 10, mass 10. Edit values, then press Start.</p>
+      <div class="spacer"></div>
+      <button id="startBtn">Start Simulation</button>
+    </aside>
+  </div>
+
+  <script src="script.js"></script>
 </body>
 </html>
