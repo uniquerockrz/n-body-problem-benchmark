@@ -1,621 +1,481 @@
-(function () {
+(() => {
   'use strict';
 
-  // --------------------------------------------------------------
-  // DOM
-  // --------------------------------------------------------------
-  const canvas = document.getElementById('sim-canvas');
-  const wrap = document.getElementById('canvas-wrap');
-  const bodiesList = document.getElementById('bodies-list');
-  const bodyCount = document.getElementById('body-count');
-  const gravityInput = document.getElementById('gravity-input');
-  const timescaleInput = document.getElementById('timescale-input');
-  const trailsInput = document.getElementById('trails-input');
-  const startBtn = document.getElementById('start-btn');
-  const stopBtn = document.getElementById('stop-btn');
-  const resetBtn = document.getElementById('reset-btn');
-  const addBodyBtn = document.getElementById('add-body-btn');
-  const statTime = document.getElementById('stat-time');
-  const statBodies = document.getElementById('stat-bodies');
-  const statMass = document.getElementById('stat-mass');
-  const webglError = document.getElementById('webgl-error');
+  // =====================================================================
+  // Configuration
+  // =====================================================================
+  const DEFAULT_SIZE = 10;      // default radius (px) for a new body
+  const DEFAULT_MASS = 10;      // default mass for a new body
+  const G = 8;                  // gravitational constant (px^3 / (mass * frame^2))
+  const SOFT = 14;              // softening radius (px) to avoid singularities
+  const SUBSTEPS = 2;           // physics substeps per frame
+  const SPREAD = 170;           // default spread radius (px) for the initial layout
+  const MAX_BODIES = 60;        // cap on the number of bodies
+  const MIN_BODIES = 1;         // keep at least one body
+  const INITIAL_BODIES = 4;     // bodies at startup
 
-  // --------------------------------------------------------------
-  // State
-  // --------------------------------------------------------------
-  const state = {
-    bodies: [],        // { id, x, y, vx, vy, radius, mass, color, trail: [{x,y}] }
-    running: false,
-    initialized: false,
-    time: 0,
-    gravity: 40000,
-    timeScale: 1,
-    showTrails: true,
-    nextId: 1,
-    trailMax: 160,
-    softening: 0.6,
-    rotationSign: 1,
-    orbitScale: 0.55,
-  };
+  // =====================================================================
+  // DOM references
+  // =====================================================================
+  const canvas = document.getElementById('simCanvas');
+  const addBodyBtn = document.getElementById('addBodyBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const startBtn = document.getElementById('startBtn');
+  const statusEl = document.getElementById('status');
+  const bodyList = document.getElementById('bodyList');
+  const bodyCount = document.getElementById('bodyCount');
+  const timeScaleInput = document.getElementById('timeScale');
+  const timeScaleValue = document.getElementById('timeScaleValue');
 
-  const BASE_DT = 1 / 60;   // seconds of sim time per frame
-  const SUBSTEPS = 4;       // substeps per frame (velocity Verlet)
-
-  // --------------------------------------------------------------
+  // =====================================================================
   // WebGL setup
-  // --------------------------------------------------------------
-  const gl = canvas.getContext('webgl', { alpha: false, antialias: true });
-  let glReady = !!gl;
+  // =====================================================================
+  const gl = canvas.getContext('webgl', { antialias: true, alpha: false });
   if (!gl) {
-    webglError.classList.remove('hidden');
+    const msg = document.createElement('div');
+    msg.className = 'stage-message';
+    msg.textContent = 'WebGL is not available in this browser.';
+    canvas.parentElement.appendChild(msg);
+    return;
   }
 
-  const DISC_VERT = `
-    attribute vec2 a_pos;
-    uniform vec2 u_center;
-    uniform float u_radius;
-    uniform vec2 u_resolution;
-    uniform float u_dpr;
-    varying vec2 v_local;
+  const VERTEX_SRC = `
+    attribute vec2 aPos;
     void main() {
-      vec2 world = (u_center + a_pos * u_radius) * u_dpr;
-      v_local = a_pos;
-      vec2 clip = vec2(world.x / u_resolution.x * 2.0 - 1.0,
-                      1.0 - world.y / u_resolution.y * 2.0);
-      gl_Position = vec4(clip, 0.0, 1.0);
-    }`;
+      gl_Position = vec4(aPos, 0.0, 1.0);
+    }
+  `;
 
-  const DISC_FRAG = `
+  const FRAGMENT_SRC = `
     precision mediump float;
-    uniform vec3 u_color;
-    uniform float u_glow;
-    varying vec2 v_local;
-    void main() {
-      float d = length(v_local);
-      if (d > 1.0) discard;
-      if (u_glow > 0.5) {
-        float a = pow(1.0 - d, 2.4) * 0.30;
-        gl_FragColor = vec4(u_color, a);
-        return;
-      }
-      // spherical shading: highlight toward upper-left
-      vec2 highlight = vec2(-0.34, -0.34);
-      float dd = length(v_local - highlight);
-      float t = smoothstep(0.0, 1.75, dd);
-      vec3 lit = mix(u_color * 1.65 + vec3(0.12), u_color * 0.26, t);
-      float rim = smoothstep(0.72, 1.0, d) * 0.30;
-      lit += u_color * rim;
-      float alpha = 1.0 - smoothstep(0.9, 1.0, d);
-      gl_FragColor = vec4(lit, alpha);
-    }`;
+    uniform vec2 uCenter;
+    uniform float uRadius;
+    uniform vec3 uColor;
 
-  const TRAIL_VERT = `
-    attribute vec2 a_pos;
-    uniform vec2 u_resolution;
-    uniform float u_dpr;
     void main() {
-      vec2 world = a_pos * u_dpr;
-      vec2 clip = vec2(world.x / u_resolution.x * 2.0 - 1.0,
-                      1.0 - world.y / u_resolution.y * 2.0);
-      gl_Position = vec4(clip, 0.0, 1.0);
-    }`;
+      vec2 p = vec2(gl_FragCoord.xy);
+      vec2 rel = p - uCenter;
+      float d = length(rel);
+      if (d >= uRadius) discard;
 
-  const TRAIL_FRAG = `
-    precision mediump float;
-    uniform vec3 u_color;
-    void main() {
-      gl_FragColor = vec4(u_color, 0.42);
-    }`;
+      float nrm = d / uRadius;
+      vec2 n = rel / max(d, 1e-3);
+      vec2 light = normalize(vec2(-0.55, 0.83));
+      float diff = max(0.0, dot(n, light));
 
-  function compileShader(type, source) {
+      float intensity = 0.32 + 0.68 * diff;
+      intensity *= 1.0 - 0.35 * smoothstep(0.7, 1.0, nrm);
+
+      vec3 col = uColor * intensity;
+      col += vec3(0.10, 0.10, 0.12) * pow(max(0.0, dot(n, light)), 3.0);
+
+      float alpha = 1.0 - smoothstep(uRadius - 2.0, uRadius, d);
+      gl_FragColor = vec4(col, alpha);
+    }
+  `;
+
+  function compileShader(type, src) {
     const shader = gl.createShader(type);
-    gl.shaderSource(shader, source);
+    gl.shaderSource(shader, src);
     gl.compileShader(shader);
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      throw new Error('Shader error: ' + gl.getShaderInfoLog(shader));
+      console.error(gl.getShaderInfoLog(shader));
+      return null;
     }
     return shader;
   }
 
-  function linkProgram(vs, fs) {
+  function createProgram(vsSrc, fsSrc) {
+    const vs = compileShader(gl.VERTEX_SHADER, vsSrc);
+    const fs = compileShader(gl.FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) return null;
     const program = gl.createProgram();
     gl.attachShader(program, vs);
     gl.attachShader(program, fs);
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw new Error('Link error: ' + gl.getProgramInfoLog(program));
+      console.error(gl.getProgramInfoLog(program));
+      return null;
     }
     return program;
   }
 
-  let discProgram, discLocs, trailProgram, trailLocs;
-  let discVBO, discCount;
-  let trailBuffer;
-
-  if (glReady) {
-    const discVS = compileShader(gl.VERTEX_SHADER, DISC_VERT);
-    const discFS = compileShader(gl.FRAGMENT_SHADER, DISC_FRAG);
-    discProgram = linkProgram(discVS, discFS);
-    discLocs = {
-      a_pos: gl.getAttribLocation(discProgram, 'a_pos'),
-      u_center: gl.getUniformLocation(discProgram, 'u_center'),
-      u_radius: gl.getUniformLocation(discProgram, 'u_radius'),
-      u_resolution: gl.getUniformLocation(discProgram, 'u_resolution'),
-      u_dpr: gl.getUniformLocation(discProgram, 'u_dpr'),
-      u_color: gl.getUniformLocation(discProgram, 'u_color'),
-      u_glow: gl.getUniformLocation(discProgram, 'u_glow'),
-    };
-
-    const trailVS = compileShader(gl.VERTEX_SHADER, TRAIL_VERT);
-    const trailFS = compileShader(gl.FRAGMENT_SHADER, TRAIL_FRAG);
-    trailProgram = linkProgram(trailVS, trailFS);
-    trailLocs = {
-      a_pos: gl.getAttribLocation(trailProgram, 'a_pos'),
-      u_resolution: gl.getUniformLocation(trailProgram, 'u_resolution'),
-      u_dpr: gl.getUniformLocation(trailProgram, 'u_dpr'),
-      u_color: gl.getUniformLocation(trailProgram, 'u_color'),
-    };
-
-    // unit circle triangle fan (shared geometry, radius via uniform)
-    const SEG = 56;
-    const verts = new Float32Array((SEG + 2) * 2);
-    verts[0] = 0; verts[1] = 0; // center
-    for (let i = 0; i <= SEG; i++) {
-      const a = (i / SEG) * Math.PI * 2;
-      verts[(i + 1) * 2] = Math.cos(a);
-      verts[(i + 1) * 2 + 1] = Math.sin(a);
-    }
-    discCount = SEG + 2;
-    discVBO = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, discVBO);
-    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
-
-    trailBuffer = gl.createBuffer();
-
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  const program = createProgram(VERTEX_SRC, FRAGMENT_SRC);
+  if (!program) {
+    const msg = document.createElement('div');
+    msg.className = 'stage-message';
+    msg.textContent = 'WebGL shaders failed to compile.';
+    canvas.parentElement.appendChild(msg);
+    return;
   }
 
-  function hexToRgb(hex) {
-    const m = /^#?([0-9a-f]{6})$/i.exec(hex);
-    if (!m) return [1, 1, 1];
-    const n = parseInt(m[1], 16);
-    return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  gl.useProgram(program);
+
+  const triangleBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, triangleBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+
+  const aPos = gl.getAttribLocation(program, 'aPos');
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+  const uCenter = gl.getUniformLocation(program, 'uCenter');
+  const uRadius = gl.getUniformLocation(program, 'uRadius');
+  const uColor = gl.getUniformLocation(program, 'uColor');
+
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+  // =====================================================================
+  // State
+  // =====================================================================
+  let bodies = [];
+  let running = false;
+  let simTime = 0;      // in frame units (60 = 1 second at 1x time scale)
+  let timeScale = 1.0;
+  let nextId = 1;
+
+  // =====================================================================
+  // Helpers
+  // =====================================================================
+  function clamp(v, min, max) {
+    return Math.min(max, Math.max(min, v));
   }
 
-  // --------------------------------------------------------------
-  // Sizing
-  // --------------------------------------------------------------
-  function resizeCanvas() {
-    const rect = wrap.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-    canvas.height = Math.max(1, Math.floor(rect.height * dpr));
-    canvas.style.width = rect.width + 'px';
-    canvas.style.height = rect.height + 'px';
-    if (glReady) gl.viewport(0, 0, canvas.width, canvas.height);
-  }
-  window.addEventListener('resize', resizeCanvas);
-
-  function canvasSize() {
-    const rect = canvas.getBoundingClientRect();
-    return { w: rect.width, h: rect.height };
+  function hslToRgb(h, s, l) {
+    s /= 100;
+    l /= 100;
+    const c = (1 - Math.abs(2 * l - 1)) * s;
+    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    const m = l - c / 2;
+    let r, g, b;
+    if (h < 60) { r = c; g = x; b = 0; }
+    else if (h < 120) { r = x; g = c; b = 0; }
+    else if (h < 180) { r = 0; g = c; b = x; }
+    else if (h < 240) { r = 0; g = x; b = c; }
+    else if (h < 300) { r = x; g = 0; b = c; }
+    else { r = c; g = 0; b = x; }
+    return [r + m, g + m, b + m];
   }
 
-  // --------------------------------------------------------------
-  // Random helpers
-  // --------------------------------------------------------------
   function randomColor() {
-    const hue = Math.floor(Math.random() * 360);
-    const light = 58 + Math.floor(Math.random() * 12);
-    return hslToHex(hue, 78 + Math.floor(Math.random() * 16), light);
+    const h = Math.floor(Math.random() * 360);
+    const s = 60 + Math.random() * 40;   // 60-100%
+    const l = 50 + Math.random() * 20;   // 50-70%
+    return hslToRgb(h, s, l);
   }
 
-  function hslToHex(h, s, l) {
-    s /= 100; l /= 100;
-    const k = n => (n + h / 30) % 12;
-    const a = s * Math.min(l, 1 - l);
-    const f = n => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
-    const to = x => Math.round(x * 255).toString(16).padStart(2, '0');
-    return '#' + to(f(0)) + to(f(8)) + to(f(4));
+  function cssColor(rgb) {
+    return `rgb(${Math.round(rgb[0] * 255)}, ${Math.round(rgb[1] * 255)}, ${Math.round(rgb[2] * 255)})`;
   }
 
-  function randomClusterCenter() {
-    const { w, h } = canvasSize();
+  function makeBody(size = DEFAULT_SIZE, mass = DEFAULT_MASS) {
+    const id = nextId++;
     return {
-      cx: w * (0.32 + Math.random() * 0.36),
-      cy: h * (0.32 + Math.random() * 0.36),
-    };
-  }
-
-  // --------------------------------------------------------------
-  // Bodies
-  // --------------------------------------------------------------
-  function makeBody(radius, mass) {
-    return {
-      id: state.nextId++,
+      id,
+      name: `Body ${id}`,
       x: 0, y: 0,
-      vx: 0,
-      vy: 0,
-      radius: radius,
-      mass: mass,
-      color: randomColor(),
-      trail: [],
+      vx: 0, vy: 0,
+      radius: size,
+      mass,
+      color: randomColor()
     };
   }
 
-  function clusterCenterOfMass() {
-    let mx = 0, my = 0, tot = 0;
-    for (const b of state.bodies) {
-      mx += b.x * b.mass; my += b.y * b.mass; tot += b.mass;
+  // =====================================================================
+  // Net acceleration of every body due to all other bodies
+  // =====================================================================
+  function netAccel() {
+    const n = bodies.length;
+    const ax = new Float64Array(n);
+    const ay = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const a = bodies[i];
+        const b = bodies[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d2 = dx * dx + dy * dy;
+        const r2 = d2 + SOFT * SOFT;
+        const r3 = r2 * Math.sqrt(r2);
+
+        const f = G / r3;
+        ax[i] += f * b.mass * dx;
+        ay[i] += f * b.mass * dy;
+        ax[j] -= f * a.mass * dx;
+        ay[j] -= f * a.mass * dy;
+      }
     }
-    return tot > 0 ? { cx: mx / tot, cy: my / tot, total: tot } : { cx: 0, cy: 0, total: 0 };
+    return { ax, ay };
   }
 
-  function zeroNetMomentum() {
-    let px = 0, py = 0, M = 0;
-    for (const b of state.bodies) {
-      px += b.mass * b.vx; py += b.mass * b.vy; M += b.mass;
-    }
-    if (M <= 0) return;
-    for (const b of state.bodies) {
-      b.vx -= px / M; b.vy -= py / M;
-    }
+  // =====================================================================
+  // Assign a body a tangential velocity so it revolves like a planet.
+  // The speed comes from the actual inward force on that body (its real
+  // gravity), not from a fixed-central-mass approximation.
+  // =====================================================================
+  function setOrbitalVelocity(b, i, mx, my, ax, ay) {
+    const dx = b.x - mx;
+    const dy = b.y - my;
+    const r = Math.hypot(dx, dy) || 1;
+    const dirx = -dx / r;   // inward direction (toward centroid)
+    const diry = -dy / r;
+    const inward = ax[i] * dirx + ay[i] * diry;
+    const v = Math.sqrt(Math.max(inward, 0) * r) * (0.9 + Math.random() * 0.2);
+    const tx = -diry;      // tangent direction (same sense for all bodies)
+    const ty = dirx;
+    b.vx = tx * v + (Math.random() - 0.5) * 0.1 * v;
+    b.vy = ty * v + (Math.random() - 0.5) * 0.1 * v;
   }
 
   function assignOrbitalVelocities() {
-    const com = clusterCenterOfMass();
-    const total = com.total;
-    for (const b of state.bodies) {
-      const dx = b.x - com.cx, dy = b.y - com.cy;
-      const dist = Math.max(Math.hypot(dx, dy), 24);
-      // circular-orbit speed around the cluster center of mass
-      const v = Math.sqrt((state.gravity * total) / dist) * state.orbitScale;
-      const jitter = 0.92 + Math.random() * 0.16;
-      b.vx = (-dy / dist) * v * state.rotationSign * jitter;
-      b.vy = (dx / dist) * v * state.rotationSign * jitter;
-      b.trail = [];
+    let mx = 0, my = 0;
+    for (const b of bodies) { mx += b.x; my += b.y; }
+    mx /= bodies.length;
+    my /= bodies.length;
+
+    const { ax, ay } = netAccel();
+    for (let i = 0; i < bodies.length; i++) {
+      setOrbitalVelocity(bodies[i], i, mx, my, ax, ay);
     }
-    // remove net momentum so the cluster stays near its initial position
-    zeroNetMomentum();
   }
 
-  function initBodies() {
-    const { w, h } = canvasSize();
-    const { cx, cy } = randomClusterCenter();
-    const spread = Math.min(w, h) * 0.22;
-    const n = state.bodies.length;
+  // =====================================================================
+  // Initial layout: bodies start at a random point with a default spread,
+  // given tangential velocities so they revolve like planets.
+  // =====================================================================
+  function initialLayout() {
+    const w = canvas.clientWidth || 800;
+    const h = canvas.clientHeight || 600;
+    const cx = w * (0.3 + Math.random() * 0.4);
+    const cy = h * (0.3 + Math.random() * 0.4);
 
-    // bodies start on a ring around a random point, evenly spaced with
-    // slight jitter — all rotate the same way like planets
-    const baseAngle = Math.random() * Math.PI * 2;
-    state.rotationSign = Math.random() < 0.5 ? 1 : -1;
-    for (let i = 0; i < n; i++) {
-      const b = state.bodies[i];
-      const angle = baseAngle + (i / n) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
-      const radius = spread * (0.42 + Math.random() * 0.55);
-      b.x = cx + Math.cos(angle) * radius;
-      b.y = cy + Math.sin(angle) * radius;
-      b.vx = 0; b.vy = 0; b.trail = [];
-    }
-
-    // push apart bodies that overlap too much
-    for (let i = 0; i < state.bodies.length; i++) {
-      for (let j = i + 1; j < state.bodies.length; j++) {
-        const a = state.bodies[i], b = state.bodies[j];
-        let dx = b.x - a.x, dy = b.y - a.y;
-        let d = Math.hypot(dx, dy);
-        const minDist = (a.radius + b.radius) * 2.2;
-        if (d < minDist) {
-          if (d < 0.01) { dx = 1; dy = 0; d = 1; }
-          const push = (minDist - d) / 2;
-          a.x -= (dx / d) * push; a.y -= (dy / d) * push;
-          b.x += (dx / d) * push; b.y += (dy / d) * push;
-        }
-      }
+    for (const b of bodies) {
+      const ang = Math.random() * Math.PI * 2;
+      const r = 40 + Math.random() * SPREAD;
+      b.x = cx + Math.cos(ang) * r;
+      b.y = cy + Math.sin(ang) * r;
+      b.vx = 0;
+      b.vy = 0;
     }
 
     assignOrbitalVelocities();
-    state.time = 0;
-    state.initialized = true;
   }
 
-  function addBody() {
-    const body = makeBody(10, 10);
-    const { w, h } = canvasSize();
-    state.bodies.push(body);
-    if (state.initialized) {
-      // new body orbits the current cluster center, same rotation sense
-      const { cx, cy, total } = clusterCenterOfMass();
-      const spread = Math.min(w, h) * 0.22;
-      const angle = Math.random() * Math.PI * 2;
-      const radius = spread * (0.45 + Math.random() * 0.5);
-      body.x = cx + Math.cos(angle) * radius;
-      body.y = cy + Math.sin(angle) * radius;
-      const dx = body.x - cx, dy = body.y - cy;
-      const dist = Math.max(Math.hypot(dx, dy), 24);
-      const v = Math.sqrt((state.gravity * total) / dist) * state.orbitScale;
-      const jitter = 0.92 + Math.random() * 0.16;
-      body.vx = (-dy / dist) * v * state.rotationSign * jitter;
-      body.vy = (dx / dist) * v * state.rotationSign * jitter;
-      // re-zero net momentum so the cluster stays put
-      zeroNetMomentum();
-    } else {
-      // not started yet — position will be set by initBodies()
-      body.x = w / 2 + (Math.random() - 0.5) * 40;
-      body.y = h / 2 + (Math.random() - 0.5) * 40;
-    }
-    renderBodiesList();
-    updateStats();
-    return body;
-  }
+  // =====================================================================
+  // Physics: n-body gravity (softened), semi-implicit Euler with substeps
+  // =====================================================================
+  function step(dt) {
+    const n = bodies.length;
+    const ax = new Float64Array(n);
+    const ay = new Float64Array(n);
 
-  // --------------------------------------------------------------
-  // Physics (velocity Verlet, symplectic integrator)
-  // --------------------------------------------------------------
-  function computeAccelerations() {
-    const G = state.gravity;
-    const s2 = state.softening * state.softening;
-    for (const b of state.bodies) { b.ax = 0; b.ay = 0; }
-    for (let i = 0; i < state.bodies.length; i++) {
-      for (let j = i + 1; j < state.bodies.length; j++) {
-        const a = state.bodies[i], b = state.bodies[j];
-        const dx = b.x - a.x, dy = b.y - a.y;
-        const dist2 = dx * dx + dy * dy + s2;
-        const dist = Math.sqrt(dist2);
-        const inv = 1 / (dist2 * dist);
-        const fx = G * b.mass * dx * inv;
-        const fy = G * b.mass * dy * inv;
-        a.ax += fx; a.ay += fy;
-        b.ax -= G * a.mass * dx * inv;
-        b.ay -= G * a.mass * dy * inv;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const b = bodies[j];
+        const a = bodies[i];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d2 = dx * dx + dy * dy;
+        const r2 = d2 + SOFT * SOFT;
+        const r3 = r2 * Math.sqrt(r2);
+
+        // acceleration on a due to b (attractive)
+        const f = G / r3;
+        ax[i] += f * b.mass * dx;
+        ay[i] += f * b.mass * dy;
+        ax[j] -= f * a.mass * dx;
+        ay[j] -= f * a.mass * dy;
       }
     }
-  }
 
-  function step(dt) {
-    computeAccelerations();
-    for (const b of state.bodies) {
-      b.vx += b.ax * dt * 0.5;
-      b.vy += b.ay * dt * 0.5;
-    }
-    for (const b of state.bodies) {
+    for (let i = 0; i < n; i++) {
+      const b = bodies[i];
+      b.vx += ax[i] * dt;
+      b.vy += ay[i] * dt;
       b.x += b.vx * dt;
       b.y += b.vy * dt;
     }
-    computeAccelerations();
-    for (const b of state.bodies) {
-      b.vx += b.ax * dt * 0.5;
-      b.vy += b.ay * dt * 0.5;
-      if (state.showTrails) {
-        b.trail.push({ x: b.x, y: b.y });
-        if (b.trail.length > state.trailMax) b.trail.shift();
-      }
-    }
-    state.time += dt;
   }
 
-  // --------------------------------------------------------------
-  // Rendering
-  // --------------------------------------------------------------
-  function draw() {
-    if (!glReady) return;
+  // =====================================================================
+  // Rendering (WebGL)
+  // =====================================================================
+  function render() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const res = [canvas.width, canvas.height];
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
 
+    gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
-    // trails
-    if (state.showTrails) {
-      gl.useProgram(trailProgram);
-      gl.enableVertexAttribArray(trailLocs.a_pos);
-      gl.vertexAttribPointer(trailLocs.a_pos, 2, gl.FLOAT, false, 0, 0);
-      gl.uniform2f(trailLocs.u_resolution, res[0], res[1]);
-      gl.uniform1f(trailLocs.u_dpr, dpr);
-
-      for (const b of state.bodies) {
-        if (b.trail.length < 2) continue;
-        const pts = new Float32Array((b.trail.length + 1) * 2);
-        for (let i = 0; i < b.trail.length; i++) {
-          pts[i * 2] = b.trail[i].x;
-          pts[i * 2 + 1] = b.trail[i].y;
-        }
-        pts[b.trail.length * 2] = b.x;
-        pts[b.trail.length * 2 + 1] = b.y;
-        gl.bindBuffer(gl.ARRAY_BUFFER, trailBuffer);
-        gl.bufferData(gl.ARRAY_BUFFER, pts, gl.DYNAMIC_DRAW);
-        const rgb = hexToRgb(b.color);
-        gl.uniform3f(trailLocs.u_color, rgb[0], rgb[1], rgb[2]);
-        gl.drawArrays(gl.LINE_STRIP, 0, b.trail.length + 1);
-      }
-    }
-
-    // bodies: glow, then disc
-    gl.useProgram(discProgram);
-    gl.enableVertexAttribArray(discLocs.a_pos);
-    gl.bindBuffer(gl.ARRAY_BUFFER, discVBO);
-    gl.vertexAttribPointer(discLocs.a_pos, 2, gl.FLOAT, false, 0, 0);
-    gl.uniform2f(discLocs.u_resolution, res[0], res[1]);
-    gl.uniform1f(discLocs.u_dpr, dpr);
-
-    for (const b of state.bodies) {
-      const rgb = hexToRgb(b.color);
-      gl.uniform3f(discLocs.u_color, rgb[0], rgb[1], rgb[2]);
-      gl.uniform2f(discLocs.u_center, b.x, b.y);
-
-      // soft glow
-      gl.uniform1f(discLocs.u_radius, b.radius * 2.6);
-      gl.uniform1f(discLocs.u_glow, 1.0);
-      gl.drawArrays(gl.TRIANGLE_FAN, 0, discCount);
-
-      // body
-      gl.uniform1f(discLocs.u_radius, b.radius);
-      gl.uniform1f(discLocs.u_glow, 0.0);
-      gl.drawArrays(gl.TRIANGLE_FAN, 0, discCount);
+    for (const b of bodies) {
+      // physics y grows downward (screen space); WebGL y grows upward
+      gl.uniform2f(uCenter, b.x * dpr, canvas.height - b.y * dpr);
+      gl.uniform1f(uRadius, Math.max(b.radius * dpr, 1.5));
+      gl.uniform3f(uColor, b.color[0], b.color[1], b.color[2]);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
   }
 
-  // --------------------------------------------------------------
-  // Sidebar rendering
-  // --------------------------------------------------------------
-  function renderBodiesList() {
-    bodiesList.innerHTML = '';
-    state.bodies.forEach((b) => {
+  // =====================================================================
+  // Sidebar
+  // =====================================================================
+  function buildSidebar() {
+    bodyList.innerHTML = '';
+    for (const b of bodies) {
       const row = document.createElement('div');
       row.className = 'body-row';
+
+      const rgb = cssColor(b.color);
       row.innerHTML = `
-        <span class="swatch" style="background:${b.color}"></span>
-        <label>Size
-          <input type="number" min="1" max="200" step="1" value="${b.radius}" data-id="${b.id}" data-field="size">
-        </label>
-        <label>Mass
-          <input type="number" min="0.1" max="1000" step="0.5" value="${b.mass}" data-id="${b.id}" data-field="mass">
-        </label>
-        <button type="button" class="remove-btn" data-id="${b.id}" title="Remove body">×</button>
-      `;
-      bodiesList.appendChild(row);
-    });
-    bodyCount.textContent = state.bodies.length;
+        <div class="row-top">
+          <span class="dot" style="background:${rgb}"></span>
+          <span class="name">${b.name}</span>
+          <button class="remove" title="Remove ${b.name}" aria-label="Remove ${b.name}">&times;</button>
+        </div>
+        <div class="fields">
+          <div class="field">
+            <label>Size</label>
+            <input class="sizeInput" type="number" min="2" max="200" step="1" value="${b.radius}" aria-label="${b.name} size">
+          </div>
+          <div class="field">
+            <label>Mass</label>
+            <input class="massInput" type="number" min="0.1" max="1000" step="0.1" value="${b.mass}" aria-label="${b.name} mass">
+          </div>
+        </div>`;
+
+      row.querySelector('.sizeInput').addEventListener('input', (e) => {
+        const v = parseFloat(e.target.value);
+        if (!Number.isNaN(v)) b.radius = clamp(v, 2, 200);
+      });
+      row.querySelector('.massInput').addEventListener('input', (e) => {
+        const v = parseFloat(e.target.value);
+        if (!Number.isNaN(v)) b.mass = clamp(v, 0.1, 1000);
+      });
+      const removeBtn = row.querySelector('.remove');
+      removeBtn.addEventListener('click', () => removeBody(b.id));
+      if (bodies.length <= MIN_BODIES) removeBtn.disabled = true;
+
+      bodyList.appendChild(row);
+    }
+    bodyCount.textContent = String(bodies.length);
   }
 
-  bodiesList.addEventListener('change', (e) => {
-    const target = e.target;
-    if (!target.matches('input[data-id]')) return;
-    const id = Number(target.dataset.id);
-    const body = state.bodies.find(b => b.id === id);
-    if (!body) return;
-    const field = target.dataset.field;
-    let val = parseFloat(target.value);
-    if (!isFinite(val)) val = field === 'size' ? 10 : 10;
-    if (field === 'size') {
-      val = Math.max(1, Math.min(200, val));
-      body.radius = val;
-    } else {
-      val = Math.max(0.1, Math.min(1000, val));
-      body.mass = val;
-    }
-    target.value = val;
-    updateStats();
-  });
+  // =====================================================================
+  // Actions
+  // =====================================================================
+  function addBody() {
+    if (bodies.length >= MAX_BODIES) return;
+    const b = makeBody(DEFAULT_SIZE, DEFAULT_MASS);
+    bodies.push(b);
 
-  bodiesList.addEventListener('click', (e) => {
-    const btn = e.target.closest('.remove-btn');
-    if (!btn) return;
-    const id = Number(btn.dataset.id);
-    state.bodies = state.bodies.filter(b => b.id !== id);
-    renderBodiesList();
-    updateStats();
-    if (state.bodies.length === 0) {
-      state.running = false;
-      updateStartButton();
-      stopBtn.disabled = true;
-    }
-  });
-
-  // --------------------------------------------------------------
-  // Controls
-  // --------------------------------------------------------------
-  function updateStartButton() {
-    if (state.running) {
-      startBtn.textContent = '⏸ Pause Simulation';
-      startBtn.classList.add('paused');
+    // Place the new body around the current centroid with a tangential
+    // velocity so it revolves like the other bodies.
+    const w = canvas.clientWidth || 800;
+    const h = canvas.clientHeight || 600;
+    let cx, cy;
+    if (bodies.length > 1) {
+      let sx = 0, sy = 0;
+      for (let i = 0; i < bodies.length - 1; i++) {
+        sx += bodies[i].x;
+        sy += bodies[i].y;
+      }
+      cx = sx / (bodies.length - 1);
+      cy = sy / (bodies.length - 1);
     } else {
-      startBtn.textContent = '▶ Start Simulation';
-      startBtn.classList.remove('paused');
+      cx = w / 2;
+      cy = h / 2;
     }
+
+    const totalMass = bodies.reduce((s, x) => s + x.mass, 0);
+    const ang = Math.random() * Math.PI * 2;
+    const r = 40 + Math.random() * SPREAD;
+    b.x = cx + Math.cos(ang) * r;
+    b.y = cy + Math.sin(ang) * r;
+
+    const v = Math.sqrt(G * totalMass / Math.max(r, 1)) * (0.85 + Math.random() * 0.3);
+    b.vx = -Math.sin(ang) * v;
+    b.vy = Math.cos(ang) * v;
+
+    buildSidebar();
+    updateStatus(true);
   }
 
-  addBodyBtn.addEventListener('click', () => {
-    addBody();
-  });
-
-  stopBtn.addEventListener('click', () => {
-    state.running = false;
-    updateStartButton();
-    stopBtn.disabled = true;
-    resetBtn.disabled = false;
-  });
-
-  resetBtn.addEventListener('click', () => {
-    state.running = false;
-    state.time = 0;
-    state.initialized = false;
-    if (state.bodies.length === 0) {
-      state.bodies.push(makeBody(10, 10));
-      renderBodiesList();
-    }
-    initBodies();
-    updateStartButton();
-    stopBtn.disabled = true;
-    resetBtn.disabled = false;
-    statTime.textContent = '0.00 s';
-    updateStats();
-  });
-
-  startBtn.addEventListener('click', () => {
-    if (state.bodies.length === 0) {
-      state.bodies.push(makeBody(10, 10));
-      renderBodiesList();
-    }
-    if (!state.initialized) initBodies();
-    state.running = !state.running;
-    if (state.running) {
-      stopBtn.disabled = false;
-      resetBtn.disabled = false;
-    } else {
-      stopBtn.disabled = true;
-    }
-    updateStartButton();
-  });
-
-  gravityInput.addEventListener('change', () => {
-    const v = parseFloat(gravityInput.value);
-    state.gravity = isFinite(v) && v > 0 ? v : 40000;
-    gravityInput.value = state.gravity;
-  });
-
-  timescaleInput.addEventListener('change', () => {
-    const v = parseFloat(timescaleInput.value);
-    state.timeScale = isFinite(v) && v > 0 ? v : 1;
-    timescaleInput.value = state.timeScale;
-  });
-
-  trailsInput.addEventListener('change', () => {
-    state.showTrails = trailsInput.checked;
-    if (!state.showTrails) state.bodies.forEach(b => b.trail = []);
-  });
-
-  // --------------------------------------------------------------
-  // Stats
-  // --------------------------------------------------------------
-  function updateStats() {
-    statBodies.textContent = state.bodies.length;
-    statMass.textContent = state.bodies.reduce((s, b) => s + b.mass, 0).toFixed(1);
+  function removeBody(id) {
+    if (bodies.length <= MIN_BODIES) return;
+    bodies = bodies.filter((b) => b.id !== id);
+    buildSidebar();
+    updateStatus(true);
   }
 
-  // --------------------------------------------------------------
+  function reset() {
+    running = false;
+    simTime = 0;
+    initialLayout();
+    startBtn.textContent = '\u25B6 Start';
+    startBtn.classList.remove('paused');
+    updateStatus(true);
+  }
+
+  function toggleStart() {
+    running = !running;
+    startBtn.textContent = running ? '\u23F8 Pause' : '\u25B6 Start';
+    startBtn.classList.toggle('paused', running);
+    updateStatus(true);
+  }
+
+  // =====================================================================
+  // Status line
+  // =====================================================================
+  let lastStatusUpdate = 0;
+  function updateStatus(force) {
+    const now = performance.now();
+    if (!force && now - lastStatusUpdate < 200) return;
+    lastStatusUpdate = now;
+    const t = (simTime / 60).toFixed(1);
+    statusEl.textContent = `${running ? 'Running' : 'Paused'}  ·  Bodies: ${bodies.length}  ·  t = ${t} s`;
+  }
+
+  // =====================================================================
   // Main loop
-  // --------------------------------------------------------------
+  // =====================================================================
   function frame() {
-    if (state.running && state.bodies.length > 0) {
-      const dt = BASE_DT * state.timeScale;
-      for (let i = 0; i < SUBSTEPS; i++) step(dt / SUBSTEPS);
-      statTime.textContent = state.time.toFixed(2) + ' s';
-    }
-    draw();
     requestAnimationFrame(frame);
+    if (running) {
+      const dt = timeScale / SUBSTEPS;
+      for (let i = 0; i < SUBSTEPS; i++) step(dt);
+      simTime += timeScale;
+      updateStatus();
+    }
+    render();
   }
 
-  // --------------------------------------------------------------
-  // Boot
-  // --------------------------------------------------------------
-  resizeCanvas();
-  for (let i = 0; i < 3; i++) state.bodies.push(makeBody(10, 10));
-  initBodies();
-  renderBodiesList();
-  updateStats();
-  updateStartButton();
-  stopBtn.disabled = true;
+  // =====================================================================
+  // Events
+  // =====================================================================
+  addBodyBtn.addEventListener('click', addBody);
+  resetBtn.addEventListener('click', reset);
+  startBtn.addEventListener('click', toggleStart);
+
+  timeScaleInput.addEventListener('input', (e) => {
+    timeScale = parseFloat(e.target.value);
+    timeScaleValue.textContent = `${timeScale.toFixed(1)}\u00D7`;
+  });
+
+  // =====================================================================
+  // Init
+  // =====================================================================
+  for (let i = 0; i < INITIAL_BODIES; i++) bodies.push(makeBody());
+  initialLayout();
+  buildSidebar();
+  updateStatus(true);
   requestAnimationFrame(frame);
 })();

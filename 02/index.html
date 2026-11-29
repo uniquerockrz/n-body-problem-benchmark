@@ -1,69 +1,49 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>N-Body Simulation</title>
-<link rel="stylesheet" href="style.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>N-Body Simulator</title>
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-<div id="app">
-  <header id="top-bar">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true"></span>
-      <h1>N-Body <span class="brand-accent">Simulation</span></h1>
-    </div>
+  <header class="topbar">
+    <h1>N&#8209;Body Simulator</h1>
     <div class="top-actions">
-      <button id="stop-btn" class="btn btn-stop" type="button" disabled>■ Stop</button>
-      <button id="reset-btn" class="btn btn-reset" type="button">↺ Reset</button>
-      <button id="add-body-btn" class="btn btn-add" type="button">＋ Add Body</button>
+      <button id="addBodyBtn" class="btn btn-add" title="Add a new body (default size 10, mass 10)">+ Add Body</button>
+      <button id="resetBtn" class="btn btn-reset" title="Stop the simulation and reset to a fresh random layout">Stop &amp; Reset</button>
     </div>
   </header>
 
-  <main id="main">
-    <aside id="sidebar">
-      <section class="panel">
-        <h2>Bodies <span id="body-count" class="count-badge">0</span></h2>
-        <div id="bodies-list"></div>
-        <p class="hint">Click “＋ Add Body” to add a planet. Size and mass default to 10.</p>
-      </section>
+  <main class="layout">
+    <section class="stage">
+      <canvas id="simCanvas"></canvas>
+    </section>
 
-      <section class="panel">
-        <h2>Physics</h2>
-        <label class="control-row">
-          <span>Gravity (G)</span>
-          <input id="gravity-input" type="number" min="100" max="300000" step="1000" value="40000">
-        </label>
-        <label class="control-row">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <h2>Bodies</h2>
+        <span id="bodyCount" class="badge">0</span>
+      </div>
+
+      <div id="bodyList" class="body-list"></div>
+
+      <div class="sidebar-footer">
+        <div class="slider-label">
           <span>Time scale</span>
-          <input id="timescale-input" type="number" min="0.05" max="20" step="0.1" value="1">
-        </label>
-        <label class="control-row checkbox-row">
-          <input id="trails-input" type="checkbox" checked>
-          <span>Show trails</span>
-        </label>
-      </section>
-
-      <section class="panel">
-        <h2>Stats</h2>
-        <div id="stats">
-          <div><span>Elapsed</span><strong id="stat-time">0.00 s</strong></div>
-          <div><span>Bodies</span><strong id="stat-bodies">0</strong></div>
-          <div><span>Total mass</span><strong id="stat-mass">0</strong></div>
+          <span id="timeScaleValue">1.0&times;</span>
         </div>
-      </section>
+        <input type="range" id="timeScale" min="0.1" max="4" step="0.1" value="1" />
+        <p class="hint">Edit the size and mass of each body below. New bodies start with size 10 and mass 10.</p>
+      </div>
     </aside>
-
-    <div id="canvas-wrap">
-      <canvas id="sim-canvas"></canvas>
-      <div id="webgl-error" class="hidden">WebGL is not available in this browser.</div>
-    </div>
   </main>
 
-  <footer id="bottom-bar">
-    <button id="start-btn" class="btn btn-start" type="button">▶ Start Simulation</button>
+  <footer class="bottombar">
+    <button id="startBtn" class="btn btn-start" title="Start or pause the simulation">&#9654; Start</button>
+    <span id="status" class="status">Paused</span>
   </footer>
-</div>
-<script src="script.js"></script>
+
+  <script src="script.js"></script>
 </body>
 </html>
