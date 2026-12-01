@@ -1,28 +1,68 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>N-Body Simulation</title>
-    <link rel="stylesheet" href="style.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>N-Body Simulator</title>
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-    <div class="container">
-        <canvas id="simulationCanvas"></canvas>
-        <div class="sidebar">
-            <div class="controls">
-                <button id="stopResetBtn" class="control-btn">Stop & Reset</button>
+  <!-- Simulation viewport -->
+  <div id="canvas-wrap">
+    <canvas id="sim"></canvas>
+    <div id="hud"></div>
+  </div>
 
-                <div class="bodies-section">
-                    <h3>Bodies</h3>
-                    <div id="bodiesList"></div>
-                    <button id="addBodyBtn" class="control-btn">Add Body</button>
-                </div>
+  <!-- White control sidebar -->
+  <aside id="sidebar">
+    <header>
+      <h1>N-Body Simulator</h1>
+      <p class="subtitle">A random cluster of bodies orbiting under mutual Newtonian gravity.</p>
+    </header>
 
-                <button id="startBtn" class="control-btn start-btn">Start Simulation</button>
-            </div>
-        </div>
-    </div>
-    <script src="script.js"></script>
+    <!-- Top: stop & reset -->
+    <button id="stop-reset" type="button">⏹ Stop &amp; Reset</button>
+
+    <!-- Add bodies: each click adds a row of size/mass inputs -->
+    <section class="section">
+      <div class="section-title">Add bodies</div>
+      <button id="add-row" type="button">＋ Add a body</button>
+      <div id="body-rows"></div>
+      <p id="add-note" class="note"></p>
+    </section>
+
+    <!-- Physics controls -->
+    <section class="section">
+      <div class="section-title">Physics controls</div>
+
+      <label class="control">
+        <span class="control-label">Gravity constant (G) <b id="g-val">500</b></span>
+        <input type="range" id="g" min="50" max="2000" step="10" value="500" />
+      </label>
+
+      <label class="control">
+        <span class="control-label">Time speed <b id="speed-val">1.0×</b></span>
+        <input type="range" id="speed" min="0.1" max="5" step="0.1" value="1" />
+      </label>
+
+      <label class="check">
+        <input type="checkbox" id="trails" checked /> Show trails
+      </label>
+
+      <label class="control">
+        <span class="control-label">Trail length <b id="trail-len-val">160</b></span>
+        <input type="range" id="trail-len" min="20" max="500" step="10" value="160" />
+      </label>
+
+      <label class="check">
+        <input type="checkbox" id="merge" checked /> Merge bodies on collision
+      </label>
+    </section>
+
+    <!-- Bottom: start -->
+    <button id="start" type="button">▶ Start Simulation</button>
+  </aside>
+
+  <script src="simulation.js"></script>
 </body>
 </html>

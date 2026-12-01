@@ -1,153 +1,224 @@
 * {
-    margin: 0;
-    padding: 0;
-    box-sizing: border-box;
+  box-sizing: border-box;
 }
 
-html, body {
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-    font-family: Arial, Helvetica, sans-serif;
+html,
+body {
+  height: 100%;
+  margin: 0;
 }
 
-.container {
-    display: flex;
-    width: 100vw;
-    height: 100vh;
+body {
+  display: flex;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    Helvetica, Arial, sans-serif;
 }
 
-#simulationCanvas {
-    flex: 1;
-    background: #000000;
-    display: block;
+/* ---------- simulation viewport ---------- */
+
+#canvas-wrap {
+  flex: 1;
+  position: relative;
+  background: #000; /* black simulation background */
+  min-width: 0;
 }
 
-.sidebar {
-    width: 300px;
-    height: 100%;
-    background: #ffffff;
-    color: #222222;
-    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.2);
-    display: flex;
-    flex-direction: column;
-    overflow-y: auto;
-    z-index: 2;
+#sim {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
-.controls {
-    display: flex;
-    flex-direction: column;
-    padding: 16px;
-    gap: 16px;
-    min-height: 100%;
+#hud {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #e6e6e6;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
 }
 
-.control-btn {
-    padding: 10px 14px;
-    font-size: 14px;
-    font-weight: bold;
-    border: none;
-    border-radius: 6px;
-    background: #444444;
-    color: #ffffff;
-    cursor: pointer;
-    transition: background 0.15s ease;
+/* ---------- white sidebar ---------- */
+
+#sidebar {
+  width: 320px;
+  flex-shrink: 0;
+  background: #fff; /* white sidebar background */
+  color: #1c1c1e;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+  border-left: 1px solid #e3e3e6;
 }
 
-.control-btn:hover {
-    background: #222222;
+#sidebar h1 {
+  margin: 0;
+  font-size: 19px;
+  letter-spacing: -0.01em;
 }
 
-.start-btn {
-    background: #2e7d32;
-    margin-top: auto;
+.subtitle {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #6b6b70;
+  line-height: 1.45;
 }
 
-.start-btn:hover {
-    background: #1b5e20;
+/* ---------- buttons ---------- */
+
+button {
+  cursor: pointer;
+  border: none;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 11px 14px;
+  transition: filter 0.15s ease, transform 0.05s ease;
 }
 
-.start-btn:disabled,
-.control-btn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
+button:hover {
+  filter: brightness(0.94);
 }
 
-.bodies-section {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    flex: 1;
+button:active {
+  transform: scale(0.985);
 }
 
-.bodies-section h3 {
-    font-size: 15px;
-    color: #333333;
-    border-bottom: 1px solid #dddddd;
-    padding-bottom: 6px;
+#stop-reset {
+  background: #fdecec;
+  color: #c0392b;
+  border: 1px solid #f3c1c1;
 }
 
-#bodiesList {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    max-height: 340px;
-    overflow-y: auto;
+#start {
+  margin-top: auto; /* pinned to the bottom of the sidebar */
+  background: #16a34a;
+  color: #fff;
+  font-size: 15px;
+  padding: 13px;
 }
 
-.body-item {
-    background: #f2f2f2;
-    border: 1px solid #dddddd;
-    border-radius: 6px;
-    padding: 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    position: relative;
+#start.running {
+  background: #0d7a38;
 }
 
-.body-item .body-title {
-    font-size: 12px;
-    font-weight: bold;
-    color: #555555;
+/* ---------- sections ---------- */
+
+.section {
+  border: 1px solid #e6e6ea;
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.body-item label {
-    font-size: 12px;
-    color: #444444;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
+.section-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: #8a8a90;
 }
 
-.body-item input[type="number"] {
-    width: 90px;
-    padding: 4px 6px;
-    border: 1px solid #cccccc;
-    border-radius: 4px;
-    font-size: 12px;
+#add-row {
+  background: #eef3ff;
+  color: #2563eb;
+  border: 1px solid #cfdcff;
 }
 
-.body-item .swatch {
-    display: inline-block;
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    margin-right: 6px;
-    vertical-align: middle;
+/* ---------- per-body input rows ---------- */
+
+.body-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
 }
 
-.body-item .remove-btn {
-    position: absolute;
-    top: 6px;
-    right: 6px;
-    background: #b71c1c;
-    color: #fff;
-    border: none;
-    border-radius: 4px;
-    font-size: 11px;
-    padding: 2px 6px;
-    cursor: pointer;
+.field {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: #55555a;
+}
+
+.field input {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #cfcfd4;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.field input:focus {
+  outline: 2px solid #9ec1ff;
+  border-color: #9ec1ff;
+}
+
+.row-add {
+  background: #2563eb;
+  color: #fff;
+  padding: 9px 13px;
+  font-size: 13px;
+}
+
+.note {
+  margin: 0;
+  font-size: 12px;
+  color: #c0392b;
+  min-height: 14px;
+}
+
+/* ---------- sliders & checkboxes ---------- */
+
+.control {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.control-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #333338;
+}
+
+.control-label b {
+  float: right;
+  font-variant-numeric: tabular-nums;
+  color: #2563eb;
+}
+
+input[type="range"] {
+  width: 100%;
+  margin: 0;
+  accent-color: #2563eb;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #333338;
+  cursor: pointer;
+}
+
+.check input {
+  accent-color: #2563eb;
+  width: 15px;
+  height: 15px;
 }
