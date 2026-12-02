@@ -1,0 +1,254 @@
+/* ===== Layout ===== */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  height: 100%;
+}
+
+body {
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  background: #000;
+  overflow: hidden;
+}
+
+#app {
+  display: flex;
+  height: 100vh;
+}
+
+/* ===== Simulation stage (black) ===== */
+#stage {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: #000;
+}
+
+#topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: #000;
+}
+
+#status {
+  margin-left: auto;
+  color: #7ec97e;
+  font-family: "SF Mono", Consolas, monospace;
+  font-size: 13px;
+}
+
+#status.paused {
+  color: #c9a97e;
+}
+
+#canvasWrap {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+}
+
+#glcanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  background: #000;
+}
+
+#bottombar {
+  display: flex;
+  justify-content: center;
+  padding: 14px;
+  background: #000;
+}
+
+/* ===== Buttons ===== */
+.top-btn {
+  padding: 8px 20px;
+  border: none;
+  border-radius: 6px;
+  color: #fff;
+  font-size: 14px;
+  cursor: pointer;
+  transition: filter 0.15s;
+}
+
+.top-btn:hover {
+  filter: brightness(1.2);
+}
+
+#btnStop {
+  background: #c0392b;
+}
+
+#btnReset {
+  background: #34495e;
+}
+
+#btnStart {
+  padding: 12px 48px;
+  border: none;
+  border-radius: 8px;
+  background: #27ae60;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter 0.15s;
+}
+
+#btnStart:hover {
+  filter: brightness(1.15);
+}
+
+/* ===== Sidebar (white) ===== */
+#sidebar {
+  width: 320px;
+  flex-shrink: 0;
+  background: #fff;
+  color: #222;
+  border-left: 1px solid #ddd;
+  padding: 16px;
+  overflow-y: auto;
+}
+
+#sidebar h1 {
+  font-size: 20px;
+  margin-bottom: 14px;
+  border-bottom: 2px solid #222;
+  padding-bottom: 8px;
+}
+
+.panel {
+  margin-bottom: 22px;
+}
+
+.panel h2 {
+  font-size: 14px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: #666;
+  margin-bottom: 10px;
+}
+
+/* Sliders */
+.slider-row {
+  margin: 12px 0;
+}
+
+.slider-row label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #555;
+  margin-bottom: 4px;
+}
+
+.slider-row span {
+  font-weight: 600;
+  color: #222;
+}
+
+input[type="range"] {
+  width: 100%;
+  cursor: pointer;
+}
+
+.check-row {
+  margin: 12px 0 4px;
+  font-size: 13px;
+  color: #555;
+}
+
+.check-row input {
+  cursor: pointer;
+}
+
+/* Add-body button */
+#btnAdd {
+  width: 100%;
+  padding: 9px;
+  border: none;
+  border-radius: 6px;
+  background: #2980b9;
+  color: #fff;
+  font-size: 14px;
+  cursor: pointer;
+  transition: filter 0.15s;
+}
+
+#btnAdd:hover {
+  filter: brightness(1.15);
+}
+
+.hint {
+  font-size: 11px;
+  color: #888;
+  margin: 8px 0;
+}
+
+/* Per-body rows */
+.body-row {
+  display: grid;
+  grid-template-columns: 18px 1fr 1fr 26px;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 4px;
+  border-bottom: 1px solid #eee;
+}
+
+.body-row .swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: inset -2px -2px 3px rgba(0, 0, 0, 0.4);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  font-size: 11px;
+  color: #666;
+}
+
+.field input {
+  margin-top: 2px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.field input:focus {
+  outline: 2px solid #2980b9;
+  border-color: #2980b9;
+}
+
+.remove-btn {
+  background: none;
+  border: none;
+  color: #c0392b;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 4px;
+}
+
+.remove-btn:hover {
+  color: #e74c3c;
+}
+
+.empty-msg {
+  font-size: 12px;
+  color: #999;
+  padding: 10px 0;
+}

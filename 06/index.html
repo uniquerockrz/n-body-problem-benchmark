@@ -1,485 +1,75 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>N-Body Simulation</title>
-    <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-
-        body {
-            font-family: Arial, sans-serif;
-            display: flex;
-            height: 100vh;
-            overflow: hidden;
-        }
-
-        #canvas {
-            flex: 1;
-            background-color: black;
-            display: block;
-        }
-
-        #sidebar {
-            width: 300px;
-            background-color: white;
-            padding: 20px;
-            overflow-y: auto;
-            border-left: 2px solid #ccc;
-            display: flex;
-            flex-direction: column;
-        }
-
-        .control-section {
-            margin-bottom: 20px;
-        }
-
-        .control-section h3 {
-            margin-bottom: 10px;
-            font-size: 14px;
-            color: #333;
-            border-bottom: 1px solid #ddd;
-            padding-bottom: 5px;
-        }
-
-        button {
-            width: 100%;
-            padding: 10px;
-            margin-bottom: 10px;
-            background-color: #4CAF50;
-            color: white;
-            border: none;
-            border-radius: 4px;
-            cursor: pointer;
-            font-size: 14px;
-        }
-
-        button:hover {
-            background-color: #45a049;
-        }
-
-        #stopResetBtn {
-            background-color: #f44336;
-        }
-
-        #stopResetBtn:hover {
-            background-color: #da190b;
-        }
-
-        #startBtn {
-            background-color: #2196F3;
-            margin-top: auto;
-        }
-
-        #startBtn:hover {
-            background-color: #0b7dda;
-        }
-
-        .body-input-group {
-            background-color: #f9f9f9;
-            padding: 10px;
-            margin-bottom: 10px;
-            border-radius: 4px;
-            border: 1px solid #ddd;
-        }
-
-        .body-input-group label {
-            display: block;
-            font-size: 12px;
-            color: #666;
-            margin-top: 5px;
-        }
-
-        .body-input-group input {
-            width: 100%;
-            padding: 5px;
-            margin-top: 3px;
-            border: 1px solid #ddd;
-            border-radius: 3px;
-            font-size: 12px;
-        }
-
-        .body-input-group .remove-btn {
-            background-color: #ff9800;
-            margin-top: 5px;
-            padding: 5px;
-            font-size: 12px;
-        }
-
-        .body-input-group .remove-btn:hover {
-            background-color: #e68900;
-        }
-
-        .bodies-list {
-            flex: 1;
-            overflow-y: auto;
-            margin-bottom: 20px;
-        }
-
-        .body-label {
-            font-size: 12px;
-            color: #999;
-            margin-top: 8px;
-        }
-
-        .stats {
-            font-size: 12px;
-            color: #666;
-            padding: 10px;
-            background-color: #f0f0f0;
-            border-radius: 4px;
-            margin-bottom: 10px;
-        }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>2D N-Body Simulation</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <canvas id="canvas"></canvas>
-    <div id="sidebar">
-        <div class="control-section">
-            <button id="stopResetBtn">Stop & Reset</button>
+  <div id="app">
+
+    <!-- Simulation stage (black background) -->
+    <main id="stage">
+      <!-- Top bar: stop / reset -->
+      <header id="topbar">
+        <button id="btnStop" class="top-btn" type="button">&#9209; Stop</button>
+        <button id="btnReset" class="top-btn" type="button">&#8634; Reset</button>
+        <div id="status">Paused &middot; 0 bodies &middot; t = 0.0</div>
+      </header>
+
+      <!-- WebGL canvas -->
+      <div id="canvasWrap">
+        <canvas id="glcanvas"></canvas>
+      </div>
+
+      <!-- Bottom bar: start -->
+      <footer id="bottombar">
+        <button id="btnStart" type="button">&#9654; Start Simulation</button>
+      </footer>
+    </main>
+
+    <!-- Sidebar (white background) with controls -->
+    <aside id="sidebar">
+      <h1>N&#8209;Body Controls</h1>
+
+      <section class="panel">
+        <h2>Physics</h2>
+
+        <div class="slider-row">
+          <label>Gravity (G) <span id="valG">1.0</span></label>
+          <input type="range" id="rngG" min="0.2" max="5" step="0.1" value="1">
         </div>
 
-        <div class="control-section">
-            <h3>Bodies</h3>
-            <button id="addBodyBtn">+ Add Body</button>
-            <div class="bodies-list" id="bodiesList"></div>
+        <div class="slider-row">
+          <label>Speed <span id="valSpeed">1.0</span></label>
+          <input type="range" id="rngSpeed" min="0.1" max="3" step="0.1" value="1">
         </div>
 
-        <div class="stats" id="stats">
-            Bodies: 0<br>
-            Running: No
+        <div class="slider-row">
+          <label>Zoom <span id="valZoom">1.0</span></label>
+          <input type="range" id="rngZoom" min="0.3" max="4" step="0.05" value="1">
         </div>
 
-        <button id="startBtn">Start Simulation</button>
-    </div>
+        <div class="slider-row">
+          <label>Default spread <span id="valSpread">220</span></label>
+          <input type="range" id="rngSpread" min="100" max="400" step="10" value="220">
+        </div>
 
-    <script>
-        class NBodySimulation {
-            constructor() {
-                this.canvas = document.getElementById('canvas');
-                this.gl = this.canvas.getContext('webgl2');
-                this.bodies = [];
-                this.isRunning = false;
-                this.G = 100;
-                this.dt = 0.01;
-                this.animationId = null;
+        <div class="check-row">
+          <label><input type="checkbox" id="chkTrails"> Show motion trails</label>
+        </div>
+      </section>
 
-                this.initGL();
-                this.setupEventListeners();
-                this.addInitialBodies();
-                this.resizeCanvas();
-                window.addEventListener('resize', () => this.resizeCanvas());
-            }
+      <section class="panel">
+        <h2>Bodies</h2>
+        <button id="btnAdd" type="button">+ Add Body</button>
+        <p class="hint">Each body has editable size &amp; mass (defaults: 10 and 10).</p>
+        <div id="bodyList"></div>
+      </section>
+    </aside>
 
-            resizeCanvas() {
-                const rect = this.canvas.parentElement.getBoundingClientRect();
-                this.canvas.width = rect.width;
-                this.canvas.height = rect.height;
-                this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-            }
-
-            initGL() {
-                const vsSource = `#version 300 es
-                    in vec2 position;
-                    in vec3 color;
-                    out vec3 vColor;
-                    uniform mat4 projection;
-
-                    void main() {
-                        gl_Position = projection * vec4(position, 0.0, 1.0);
-                        gl_PointSize = 8.0;
-                        vColor = color;
-                    }
-                `;
-
-                const fsSource = `#version 300 es
-                    precision highp float;
-                    in vec3 vColor;
-                    out vec4 outColor;
-
-                    void main() {
-                        vec2 center = gl_PointCoord - vec2(0.5);
-                        float dist = length(center);
-                        if (dist > 0.5) discard;
-                        outColor = vec4(vColor, 1.0);
-                    }
-                `;
-
-                this.program = this.createProgram(vsSource, fsSource);
-                this.gl.useProgram(this.program);
-
-                this.positionBuffer = this.gl.createBuffer();
-                this.colorBuffer = this.gl.createBuffer();
-
-                const positionLoc = this.gl.getAttribLocation(this.program, 'position');
-                const colorLoc = this.gl.getAttribLocation(this.program, 'color');
-
-                this.gl.enableVertexAttribArray(positionLoc);
-                this.gl.enableVertexAttribArray(colorLoc);
-
-                this.projectionLoc = this.gl.getUniformLocation(this.program, 'projection');
-                this.updateProjection();
-            }
-
-            createProgram(vsSource, fsSource) {
-                const vs = this.gl.createShader(this.gl.VERTEX_SHADER);
-                this.gl.shaderSource(vs, vsSource);
-                this.gl.compileShader(vs);
-                if (!this.gl.getShaderParameter(vs, this.gl.COMPILE_STATUS)) {
-                    console.error(this.gl.getShaderInfoLog(vs));
-                }
-
-                const fs = this.gl.createShader(this.gl.FRAGMENT_SHADER);
-                this.gl.shaderSource(fs, fsSource);
-                this.gl.compileShader(fs);
-                if (!this.gl.getShaderParameter(fs, this.gl.COMPILE_STATUS)) {
-                    console.error(this.gl.getShaderInfoLog(fs));
-                }
-
-                const program = this.gl.createProgram();
-                this.gl.attachShader(program, vs);
-                this.gl.attachShader(program, fs);
-                this.gl.linkProgram(program);
-                return program;
-            }
-
-            updateProjection() {
-                const aspect = this.canvas.width / this.canvas.height;
-                const left = -500 * aspect;
-                const right = 500 * aspect;
-                const bottom = -500;
-                const top = 500;
-
-                const projection = this.orthographic(left, right, bottom, top, -1, 1);
-                this.gl.uniformMatrix4fv(this.projectionLoc, false, projection);
-            }
-
-            orthographic(left, right, bottom, top, near, far) {
-                const result = new Float32Array(16);
-                result[0] = 2 / (right - left);
-                result[5] = 2 / (top - bottom);
-                result[10] = -2 / (far - near);
-                result[12] = -(right + left) / (right - left);
-                result[13] = -(top + bottom) / (top - bottom);
-                result[14] = -(far + near) / (far - near);
-                result[15] = 1;
-                return result;
-            }
-
-            addInitialBodies() {
-                for (let i = 0; i < 5; i++) {
-                    this.addBody(10, 10);
-                }
-                this.updateUI();
-            }
-
-            addBody(mass = 10, size = 10) {
-                const angle = Math.random() * Math.PI * 2;
-                const distance = 100 + Math.random() * 200;
-
-                const x = Math.cos(angle) * distance;
-                const y = Math.sin(angle) * distance;
-
-                const vx = -Math.sin(angle) * 1.5;
-                const vy = Math.cos(angle) * 1.5;
-
-                const r = Math.random();
-                const g = Math.random();
-                const b = Math.random();
-
-                this.bodies.push({
-                    x, y,
-                    vx, vy,
-                    ax: 0, ay: 0,
-                    mass,
-                    size,
-                    color: [r, g, b]
-                });
-
-                this.updateUI();
-            }
-
-            removeBody(index) {
-                this.bodies.splice(index, 1);
-                this.updateUI();
-            }
-
-            updateBodyProperty(index, property, value) {
-                this.bodies[index][property] = value;
-            }
-
-            calculateForces() {
-                for (let i = 0; i < this.bodies.length; i++) {
-                    this.bodies[i].ax = 0;
-                    this.bodies[i].ay = 0;
-                }
-
-                for (let i = 0; i < this.bodies.length; i++) {
-                    for (let j = i + 1; j < this.bodies.length; j++) {
-                        const dx = this.bodies[j].x - this.bodies[i].x;
-                        const dy = this.bodies[j].y - this.bodies[i].y;
-                        const distSq = dx * dx + dy * dy + 100;
-                        const dist = Math.sqrt(distSq);
-
-                        const F = this.G * this.bodies[i].mass * this.bodies[j].mass / distSq;
-                        const ax = F * dx / dist / this.bodies[i].mass;
-                        const ay = F * dy / dist / this.bodies[i].mass;
-
-                        this.bodies[i].ax += ax;
-                        this.bodies[i].ay += ay;
-
-                        const ax2 = -F * dx / dist / this.bodies[j].mass;
-                        const ay2 = -F * dy / dist / this.bodies[j].mass;
-
-                        this.bodies[j].ax += ax2;
-                        this.bodies[j].ay += ay2;
-                    }
-                }
-            }
-
-            update() {
-                this.calculateForces();
-
-                for (let body of this.bodies) {
-                    body.vx += body.ax * this.dt;
-                    body.vy += body.ay * this.dt;
-                    body.x += body.vx * this.dt;
-                    body.y += body.vy * this.dt;
-                }
-            }
-
-            render() {
-                this.gl.clearColor(0, 0, 0, 1);
-                this.gl.clear(this.gl.COLOR_BUFFER_BIT);
-
-                const positions = new Float32Array(this.bodies.length * 2);
-                const colors = new Float32Array(this.bodies.length * 3);
-
-                for (let i = 0; i < this.bodies.length; i++) {
-                    positions[i * 2] = this.bodies[i].x;
-                    positions[i * 2 + 1] = this.bodies[i].y;
-                    colors[i * 3] = this.bodies[i].color[0];
-                    colors[i * 3 + 1] = this.bodies[i].color[1];
-                    colors[i * 3 + 2] = this.bodies[i].color[2];
-                }
-
-                this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.positionBuffer);
-                this.gl.bufferData(this.gl.ARRAY_BUFFER, positions, this.gl.DYNAMIC_DRAW);
-                const posLoc = this.gl.getAttribLocation(this.program, 'position');
-                this.gl.vertexAttribPointer(posLoc, 2, this.gl.FLOAT, false, 0, 0);
-
-                this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.colorBuffer);
-                this.gl.bufferData(this.gl.ARRAY_BUFFER, colors, this.gl.DYNAMIC_DRAW);
-                const colorLoc = this.gl.getAttribLocation(this.program, 'color');
-                this.gl.vertexAttribPointer(colorLoc, 3, this.gl.FLOAT, false, 0, 0);
-
-                this.gl.drawArrays(this.gl.POINTS, 0, this.bodies.length);
-            }
-
-            animate() {
-                this.update();
-                this.render();
-
-                if (this.isRunning) {
-                    this.animationId = requestAnimationFrame(() => this.animate());
-                }
-            }
-
-            start() {
-                if (!this.isRunning) {
-                    this.isRunning = true;
-                    this.animate();
-                    this.updateUI();
-                }
-            }
-
-            stop() {
-                this.isRunning = false;
-                if (this.animationId) {
-                    cancelAnimationFrame(this.animationId);
-                }
-                this.render();
-                this.updateUI();
-            }
-
-            reset() {
-                this.stop();
-                this.bodies = [];
-                this.addInitialBodies();
-            }
-
-            updateUI() {
-                const list = document.getElementById('bodiesList');
-                list.innerHTML = '';
-
-                this.bodies.forEach((body, index) => {
-                    const group = document.createElement('div');
-                    group.className = 'body-input-group';
-
-                    const label = document.createElement('div');
-                    label.className = 'body-label';
-                    label.textContent = `Body ${index + 1}`;
-                    group.appendChild(label);
-
-                    const massLabel = document.createElement('label');
-                    massLabel.textContent = 'Mass:';
-                    const massInput = document.createElement('input');
-                    massInput.type = 'number';
-                    massInput.value = body.mass;
-                    massInput.addEventListener('change', (e) => {
-                        this.updateBodyProperty(index, 'mass', parseFloat(e.target.value));
-                    });
-                    group.appendChild(massLabel);
-                    group.appendChild(massInput);
-
-                    const sizeLabel = document.createElement('label');
-                    sizeLabel.textContent = 'Size:';
-                    const sizeInput = document.createElement('input');
-                    sizeInput.type = 'number';
-                    sizeInput.value = body.size;
-                    sizeInput.addEventListener('change', (e) => {
-                        this.updateBodyProperty(index, 'size', parseFloat(e.target.value));
-                    });
-                    group.appendChild(sizeLabel);
-                    group.appendChild(sizeInput);
-
-                    const removeBtn = document.createElement('button');
-                    removeBtn.className = 'remove-btn';
-                    removeBtn.textContent = 'Remove';
-                    removeBtn.addEventListener('click', () => {
-                        this.removeBody(index);
-                    });
-                    group.appendChild(removeBtn);
-
-                    list.appendChild(group);
-                });
-
-                const stats = document.getElementById('stats');
-                stats.innerHTML = `Bodies: ${this.bodies.length}<br>Running: ${this.isRunning ? 'Yes' : 'No'}`;
-            }
-
-            setupEventListeners() {
-                document.getElementById('addBodyBtn').addEventListener('click', () => {
-                    this.addBody();
-                });
-
-                document.getElementById('stopResetBtn').addEventListener('click', () => {
-                    this.reset();
-                });
-
-                document.getElementById('startBtn').addEventListener('click', () => {
-                    this.start();
-                });
-            }
-        }
-
-        window.addEventListener('load', () => {
-            new NBodySimulation();
-        });
-    </script>
+  </div>
+  <script src="script.js"></script>
 </body>
 </html>
